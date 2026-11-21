@@ -1,0 +1,6 @@
+# Dependency patch hashes must match on Windows and Linux. A single-space line
+# is a required empty context line in a unified diff, not source whitespace.
+patches/*.patch text eol=lf whitespace=-blank-at-eol
+
+# Signed migration digests must use the same bytes on Windows and Linux.
+apps/api/prisma/** text eol=lf
