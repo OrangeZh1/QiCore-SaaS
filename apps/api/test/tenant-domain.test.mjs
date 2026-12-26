@@ -18,6 +18,8 @@ test('client access follows the live binding, including a role without an applic
  assert.deepEqual(await access(),{key,permissions:[],features:['payments']});
  permissions.push(key+':orders.read');
  assert.deepEqual((await access()).permissions,['orders.read']);
+ const missing=await service.entry({id:'fixture'},{tenantId});
+ assert.deepEqual(missing.tenant.clientAccess.permissions,[],'missing session grants must not activate menu entries');
  binding.enabled=false;
  const fallback=await access();
  assert.equal(fallback.key,'system');

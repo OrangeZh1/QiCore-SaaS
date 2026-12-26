@@ -219,7 +219,7 @@ export class TenantApplications {
   const domain=applications.find(app=>app.state==='available'||app.state==='forbidden')?.key??frameworkKey;
   const definition=application(domain);
   tenant.clientAccess={key:domain,
-   permissions:definition.permissions.filter(p=>hasApplicationPermission(permissions,domain,p)&&hasApplicationPermission(s.permissions,domain,p)),
+   permissions:definition.permissions.filter(p=>hasApplicationPermission(permissions,domain,p)&&hasApplicationPermission(s.permissions??[],domain,p)),
    features:['consumers','payments','pointsLedger','transactions','decoration','helpCenter','sms','subscriptions','wechatMini','wechatOfficial'].filter(f=>!!definition[f])};
   const systemRoutes=domain!==frameworkKey?[]:(definition.consoleRoutes||[]).filter(route=>tenant.clientAccess.permissions.includes(route.permission)).map(route=>({...route,applicationKey:frameworkKey}));
   tenant.consoleRoutes=[...applications.flatMap(app=>app.consoleRoutes.map(route=>({...route,applicationKey:app.key}))),...systemRoutes];

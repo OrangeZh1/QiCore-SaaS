@@ -35,5 +35,17 @@ jobs:
       - run: pnpm db:generate
       - run: pnpm build
       - run: pnpm typecheck
-      - run: pnpm test
+      # The complete workspace test also requires the historical migration
+      # baseline, verified separately at this exact SHA on a private runner.
+      - run: pnpm --filter @qicore/application-sdk test
+      - run: pnpm --filter @qicore/mini-ads test
+      - run: pnpm --filter @qicore/admin test
+      - name: 公共接口、权限与存储回归
+        working-directory: apps/api
+        run: >-
+          node --test test/tenant-domain.test.mjs test/tenant-role.test.mjs
+          test/tenant-auth-expiry.test.mjs test/plugin-system-tasks.test.mjs
+          test/payment-product-routing.test.mjs test/recharge-list.test.mjs
+          test/backup-restore-closeout.test.mjs test/storage-consumer.test.mjs
+          test/storage-providers.test.mjs
       - run: pnpm test:source-start
