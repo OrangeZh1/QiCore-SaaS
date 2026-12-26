@@ -35,6 +35,7 @@ jobs:
       - run: pnpm db:generate
       - run: pnpm build
       - run: pnpm typecheck
+      - run: pnpm exec playwright install --with-deps chromium
       # The complete workspace test also requires the historical migration
       # baseline, verified separately at this exact SHA on a private runner.
       - run: pnpm --filter @qicore/application-sdk test
