@@ -3,12 +3,17 @@ import {resolve} from 'node:path';
 import {z} from 'zod';
 import {fail} from '../core/errors.mjs';
 import {StorageSecrets} from './secrets.mjs';
-import {StorageProviders,privateDomain,publicObjectUrl} from './providers.mjs';
+import {StorageProviders,privateDomain,publicObjectUrl,applicationObjectConfig} from './providers.mjs';
 import {TenantSiteSettings} from '../core/tenant-site-settings.mjs';
 
 export const storageProviders=['local','qiniu','oss','cos'];
 const labels={local:'本地存储',qiniu:'七牛 Kodo',oss:'阿里云 OSS',cos:'腾讯云 COS'};
 const defaults={bucket:'',region:'',privateDomain:'',maxFileMb:20};
+function objectLimitBytes(revision){
+  const limit=revision.config.maxFileMb??defaults.maxFileMb;
+  if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('STORAGE_FILE_SIZE','原存储版本的文件大小限制无效');
+  return limit*1024*1024;
+}
 const formSchema=z.object({version:z.number().int().positive(),enabled:z.boolean().optional(),bucket:z.string().trim().max(100),region:z.string().trim().max(50),privateDomain:z.string().trim().max(253),maxFileMb:z.number().int().min(1).max(100),accessKeyId:z.string().trim().max(256).default(''),secret:z.string().trim().max(256).default('')}).strict();
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const applicationKeySchema=z.string().regex(/^[a-z][a-z0-9-]{1,63}$/);
@@ -182,11 +187,23 @@ export class PlatformStorage {
   async publicPolicy(siteId){const revision=await this.targetForSite(siteId);return{siteId:siteId??null,provider:revision.provider,label:labels[revision.provider],revisionId:revision.id,external:revision.provider!=='local',maxFileMb:revision.config.maxFileMb}}
   async put(revision,s,bytes,extension,mime,expiresAt,{retention='application'}={}){
     s=storageScope(s);retention=retentionPolicy(retention);
-    if(!['png','jpg'].includes(extension)||!Buffer.isBuffer(bytes)||bytes.length>revision.config.maxFileMb*1024*1024)fail('STORAGE_FILE_SIZE','图片超过当前存储大小限制');
-    if(!(expiresAt instanceof Date)||expiresAt.getTime()<=Date.now())fail('STORAGE_EXPIRY_INVALID','文件保存期限无效');
-    const id=randomUUID(),key=prefix(s)+id+'.'+extension;
+    if(!['png','jpg'].includes(extension)||!Buffer.isBuffer(bytes)||bytes.length>objectLimitBytes(revision))fail('STORAGE_FILE_SIZE','图片超过当前存储大小限制');
+    if(!(expiresAt instanceof Date)||!Number.isFinite(expiresAt.getTime())||expiresAt.getTime()<=Date.now())fail('STORAGE_EXPIRY_INVALID','文件保存期限无效');
+    // The namespace fixes the access policy across restarts, even for a site
+    // that still uses the same revision for its public assets. Keep within 256 characters.
+    const id=randomUUID(),key=prefix(s)+'private/'+randomBytes(18).toString('base64url')+'.'+extension;
     await this.db.storageObject.create({data:{id,revisionId:revision.id,objectKey:key,...s,retention,expiresAt}});
-    try{await this.providers.put(revision.provider,revision.config,this.credentials(revision),key,bytes,mime)}catch{await this.db.storageObject.update({where:{id},data:{expiresAt:new Date()}});try{await this.remove(`storage:${revision.id}:${key}`,s)}catch{}fail('STORAGE_WRITE_FAILED','文件写入失败，请稍后重试',503)}
+    try{await this.providers.put(revision.provider,applicationObjectConfig(revision.config,key),this.credentials(revision),key,bytes,mime)}
+    catch(error){
+      if(revision.provider==='qiniu'&&['BUCKET_NOT_PRIVATE','BUCKET_LOOKUP_FAILED'].includes(error?.message)){
+        // No upload was attempted. A failed privacy check must not issue a cloud delete.
+        await this.db.storageObject.update({where:{id},data:{expiresAt:new Date(),deletedAt:new Date()}});
+        fail('STORAGE_PRIVATE_REQUIRED','应用私有文件需要可核验的七牛私有存储桶，请联系管理员',503);
+      }
+      await this.db.storageObject.update({where:{id},data:{expiresAt:new Date(),retention:'expiry'}});
+      try{await this.remove(`storage:${revision.id}:${key}`,s)}catch{}
+      fail('STORAGE_WRITE_FAILED','文件写入失败，请稍后重试',503);
+    }
     return `storage:${revision.id}:${key}`;
   }
   reference(ref){const match=typeof ref==='string'&&/^storage:([a-f0-9-]{36}):(.+)$/.exec(ref);if(!match)throw Error('STORAGE_REFERENCE_INVALID');return{revisionId:match[1],objectKey:match[2]}}
@@ -209,7 +226,8 @@ export class PlatformStorage {
   async stored(ref,s){
     s=storageScope(s);const reference=this.reference(ref);
     const object=await this.db.storageObject.findFirst({where:{...reference,...s}});if(!object)throw Error('STORAGE_SCOPE_INVALID');
-    return{revision:await this.revision(reference.revisionId),key:reference.objectKey,object};
+    const revision=await this.revision(object.revisionId),key=object.objectKey;
+    return{revision:{...revision,config:applicationObjectConfig(revision.config,key)},key,object};
   }
   async extendRetention(ref,s,expiresAt){
     if(!(expiresAt instanceof Date)||!Number.isFinite(expiresAt.getTime())||expiresAt.getTime()<=Date.now())fail('STORAGE_EXPIRY_INVALID','文件保存期限无效');
@@ -220,7 +238,7 @@ export class PlatformStorage {
     const updated=await this.db.storageObject.updateMany({where:{id:file.object.id,...storageScope(s),retention:'application',deletedAt:null,deleteRetryAt:null,expiresAt:{lt:expiresAt}},data:{expiresAt}});
     return updated.count>0;
   }
-  async get(ref,s){const file=await this.stored(ref,s);if(file.object.deletedAt||file.object.expiresAt.getTime()<=Date.now())throw Error('STORAGE_OBJECT_EXPIRED');return this.providers.get(file.revision.provider,file.revision.config,this.credentials(file.revision),file.key)}
+  async get(ref,s){const file=await this.stored(ref,s);if(file.object.deletedAt||file.object.expiresAt.getTime()<=Date.now())throw Error('STORAGE_OBJECT_EXPIRED');return this.providers.get(file.revision.provider,file.revision.config,this.credentials(file.revision),file.key,objectLimitBytes(file.revision))}
   async remove(ref,s){
     const file=await this.stored(ref,s);if(file.object.deletedAt)return;
     await this.db.storageObject.updateMany({where:{id:file.object.id,...storageScope(s)},data:{expiresAt:new Date(),retention:'expiry'}});

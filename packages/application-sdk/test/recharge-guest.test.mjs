@@ -1,4 +1,4 @@
-import {test} from 'node:test';
+import {afterEach,test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
@@ -8,14 +8,58 @@ import * as framework from '../../../apps/api/src/core/decoration-framework.mjs'
 const require=createRequire(new URL('../../../apps/admin/package.json',import.meta.url)),vue=require('vue');
 const output=await build({entryPoints:[fileURLToPath(new URL('../client/lib/use-recharge.ts',import.meta.url))],bundle:true,write:false,format:'cjs',platform:'node',external:['vue','@dcloudio/uni-app','./api','./wallet','./runtime-config']});
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const fixtures=new Set();
+afterEach(()=>{for(const cleanup of fixtures)cleanup();fixtures.clear()});
 const offers={version:1,points:[{id:'one',name:'基础积分套餐',points:100,giftPoints:20,priceCents:990}],balance:{tiers:[]}};
 function fixture(asset){
- let token='',logins=0,ready;const calls=[],storage=new Map(),hooks={},runtime={apiBase:'/api/v1',tenantId:'tenant',applicationKey:'app'};
- const scope=()=>token?'tenant:app:'+token:'tenant:app:guest',request=path=>new Promise((resolve,reject)=>calls.push({path,resolve,reject}));
+ let token='',logins=0,ready;const calls=[],storage=new Map(),hooks={},runtime={apiBase:'/api/v1',tenantId:'tenant',applicationKey:'app'},modals=[],opened=[];
+ const scope=()=>token?'tenant:app:'+token:'tenant:app:guest',request=(path,method='GET',body)=>new Promise((resolve,reject)=>calls.push({path,method,body,resolve,reject}));
  const bridge={getToken:()=>token,identityScope:scope,consumerScope:scope,consumerReady:async()=>ready?ready():!!token,runtimeConfig:()=>runtime,api:request,readWallet:()=>request('/wallet'),message:error=>error.message,consumerLogin(){logins++},rechargeKey:()=> 'fixture-request'};
- const module={exports:{}};new Function('require','module','exports','uni',output.outputFiles[0].text)(name=>name==='vue'?vue:name==='@dcloudio/uni-app'?{onShow:fn=>{const previous=hooks.show;hooks.show=()=>{previous?.();return fn()}},onHide:fn=>{const previous=hooks.hide;hooks.hide=()=>{previous?.();return fn()}},onUnload:fn=>{const previous=hooks.unload;hooks.unload=()=>{previous?.();return fn()}}}:bridge,module,module.exports,{getStorageSync:key=>storage.get(key),setStorageSync:(key,value)=>storage.set(key,value),removeStorageSync:key=>storage.delete(key),navigateTo(){}});
- return{state:module.exports.useRecharge(asset),calls,token:value=>token=value,hooks,runtime,storage,logins:()=>logins,ready:fn=>ready=fn};
+ const hook=name=>fn=>{const previous=hooks[name];hooks[name]=()=>{previous?.();return fn()}};
+ const vueApi={...vue,onMounted:hook('mount'),onBeforeUnmount:hook('unmount')};
+ const lifecycle={onShow:hook('show'),onHide:hook('hide'),onUnload:hook('unload')};
+ const module={exports:{}};new Function('require','module','exports','uni',output.outputFiles[0].text)(name=>name==='vue'?vueApi:name==='@dcloudio/uni-app'?lifecycle:bridge,module,module.exports,{getStorageSync:key=>storage.get(key),setStorageSync:(key,value)=>storage.set(key,value),removeStorageSync:key=>storage.delete(key),navigateTo:({url})=>opened.push(url),showModal:options=>new Promise(resolve=>modals.push({options,resolve}))});
+ const effects=vue.effectScope(),state=effects.run(()=>module.exports.useRecharge(asset));
+ fixtures.add(()=>{hooks.unmount?.();effects.stop()});hooks.mount?.();
+ return{state,calls,token:value=>token=value,hooks,runtime,storage,opened,modals,logins:()=>logins,ready:fn=>ready=fn};
 }
+async function withPending(input,id){
+ const asset=input.kind==='points_recharge'?'points':'balance',f=fixture(asset),key='zjz-recharge:tenant:app:user:'+asset;
+ f.token('user');f.storage.set(key,{input:{...input,requestKey:'original'},id});
+ const loading=f.state.load();await tick();
+ f.calls[0].resolve(id?{id,status:'pending'}:null);f.calls[1].resolve({});f.calls[2].resolve(offers);await loading;f.calls.length=0;
+ return{...f,key};
+}
+test('recharge resumes the exact pending choice and only replaces it after confirming a different one',async()=>{
+ for(const [original,next] of [
+  [{kind:'balance_custom',amountCents:1000,version:1},{kind:'balance_custom',amountCents:5000,version:1}],
+  [{kind:'balance_recharge',tierId:'tier1',version:1},{kind:'balance_recharge',tierId:'tier2',version:1}],
+  [{kind:'points_recharge',packageId:'one',version:1},{kind:'points_recharge',packageId:'two',version:1}],
+  [{kind:'points_recharge',packageId:'one',version:1},{kind:'points_recharge',packageId:'one',version:2}]
+ ]){
+  const f=await withPending(original,'old'),s=f.state,old={id:'old',status:'pending',amountCents:1000};
+  for(const input of [undefined,original]){
+   const resume=s.submit(input);assert.equal(s.createAction.value,input?'create':'resume');assert.equal(s.action.value,'');
+   f.calls.shift().resolve(old);await resume;assert.match(f.opened.shift(),/orderId=old/);assert.equal(f.modals.length,0);
+  }
+  const cancel=s.submit(next);f.calls.shift().resolve(old);await tick();assert.equal(s.createAction.value,'create');
+  const modal=f.modals.shift();assert.match(modal.options.content,/10\.00/);modal.resolve({confirm:false});await cancel;
+  assert.equal(f.storage.get(f.key).id,'old');assert.equal(s.createAction.value,'');assert.equal(f.calls.length,0);assert.equal(f.opened.length,0);
+  const create=s.submit(next);f.calls.shift().resolve(old);await tick();f.modals.shift().resolve({confirm:true});await tick();
+  await s.submit(next);assert.equal(f.calls.length,1);const post=f.calls.shift();assert.equal(post.method,'POST');assert.deepEqual(post.body,{...next,requestKey:'fixture-request'});
+  post.resolve({id:'new'});await create;assert.match(f.opened.shift(),/orderId=new/);assert.equal(s.createAction.value,'');assert.equal(f.storage.get(f.key).id,'new');
+ }
+});
+test('unknown recharge results keep their key, and a delayed confirmation cannot create for another identity',async()=>{
+ const old={kind:'balance_custom',amountCents:1000,version:1},next={...old,amountCents:5000};
+ const f=await withPending(old);await f.state.submit(next);assert.equal(f.calls.length,0);assert.match(f.state.createError.value,/恢复原订单/);
+ const recovery=f.state.submit();assert.match(f.calls[0].path,/by-request\/original/);f.calls.shift().resolve(null);await tick();
+ const post=f.calls.shift();assert.deepEqual(post.body,{...old,requestKey:'original'});post.reject(Object.assign(Error('offline'),{status:0}));await recovery;
+ assert.equal(f.storage.get(f.key).input.requestKey,'original');assert.equal(f.state.createAction.value,'');assert.equal(f.opened.length,0);
+ const g=await withPending(old,'old'),request=g.state.submit(next);g.calls.shift().resolve({id:'old',status:'pending',amountCents:1000});await tick();
+ g.token('other');g.modals.shift().resolve({confirm:true});await request;assert.equal(g.calls.length,0);assert.equal(g.opened.length,0);assert.equal(g.storage.get(g.key).id,'old');
+ assert.equal(g.state.pending.value,null);assert.equal(g.state.createAction.value,'');
+});
 test('guest balance remains private; signed-in data cannot return after sign-out',async()=>{
  for(const asset of ['balance']){
   const f=fixture(asset),s=f.state;await s.load();assert.equal(s.guest.value,true);assert.equal(s.wallet.value,null);assert.equal(s.catalog.value,null);assert.equal(f.calls.length,0);assert.equal(s.action.value,'');

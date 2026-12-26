@@ -1,7 +1,32 @@
 import type {ApplicationConsoleRoute} from './application-navigation'
-export type TenantChoice={application?:ApplicationChoice|null;consoleRoutes?:ApplicationConsoleRoute[];canViewOverview?:boolean;canEnter?:boolean;id:string;name:string;enabled:boolean;expiresAt:string|null}
+type ClientFeature='consumers'|'payments'|'pointsLedger'|'transactions'|'decoration'|'helpCenter'|'sms'|'subscriptions'|'wechatMini'|'wechatOfficial'
+type ClientAccess={key:string;permissions:string[];features:ClientFeature[]}
+export type TenantChoice={application?:ApplicationChoice|null;clientAccess?:ClientAccess;consoleRoutes?:ApplicationConsoleRoute[];canViewOverview?:boolean;canEnter?:boolean;id:string;name:string;enabled:boolean;expiresAt:string|null}
 export type ApplicationChoice={consoleRoutes?:ApplicationConsoleRoute[];key:string;name:string;state:string;expiresAt:string|null}
 export type TenantEntryView={permissions?:string[];tenants:TenantChoice[];tenant:TenantChoice|null;applications:ApplicationChoice[];application:ApplicationChoice|null;access:string;canViewOverview:boolean}
+
+// A running app can be inaccessible to this role. Its public-domain grants
+// must not implicitly select the system client while the app is active.
+export function tenantMenuAccess(site:TenantChoice,grants:readonly string[]){
+ const access=site.clientAccess,app=site.application
+ const legacyKeys=!access&&app===undefined?new Set(grants.filter(p=>p.includes(':')&&!p.startsWith('tenant:')).map(p=>p.split(':')[0])):null
+ const canRead=(feature:ClientFeature,permission='settings.read')=>{
+  if(access)return access.features.includes(feature)&&access.permissions.includes(permission)
+  // Older entry responses only carry a binding and the filtered site grants.
+  if(app?.state==='forbidden')return false
+  if(app?.state==='available')return grants.includes(app.key+':'+permission)||grants.includes(permission)
+  const systemGrant='tenant:'+(permission==='settings.read'?'clientSettings.read':permission)
+  if(app!==undefined)return grants.includes(systemGrant)
+  // Pre-binding responses have no application field. Do not combine multiple
+  // application namespaces when a legacy response has no unique scope.
+  if(legacyKeys?.size)return legacyKeys.size===1&&grants.includes([...legacyKeys][0]+':'+permission)
+  return grants.includes(systemGrant)||grants.includes(permission)
+ }
+ const materials=grants.includes('tenant:materials.read')||(access
+  ?access.key!=='system'&&access.permissions.includes('materials.read')
+  :app?.state==='available'&&grants.includes(app.key+':materials.read'))
+ return {canRead,materials}
+}
 export const tenantAccessCopy:Record<string,{title:string;description:string;color:'success'|'warning'|'error'|'neutral'}>={
   'choose-tenant':{title:'请选择租户',description:'选择本次要管理的租户，查看它的应用。',color:'neutral'},
   'no-tenants':{title:'尚未关联租户',description:'请联系平台管理员关联租户后再进入。',color:'warning'},

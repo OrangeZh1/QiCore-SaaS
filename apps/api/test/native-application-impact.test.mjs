@@ -21,6 +21,16 @@ test('uninstall counts unprocessed notices for terminal and retired payments onl
  const paid=await notice(key,'PAID');assert.equal(await count(),3);
  await db.paymentNotice.updateMany({where:{id:{in:[closed.id,retired.id,paid.id]}},data:{state:'DONE'}});assert.equal(await count(),0,'completed notices do not block uninstall');
  assert.equal(await db.paymentNotice.count(),5,'preflight never consumes or deletes evidence');
+ const paymentId=paid.paymentId;
+ await db.paymentRefund.create({data:{id:'closed',paymentId,reason:'fixture',state:'CLOSED'}});
+ assert.equal(await count(),1,'latest closed refund requires review');
+ await db.paymentRefund.create({data:{id:'success',paymentId,reason:'fixture',previousId:'closed',sequence:2,state:'SUCCESS'}});
+ const token=randomUUID();
+ await db.paymentRecord.update({where:{id:paymentId},data:{leaseToken:token,leaseUntil:new Date(Date.now()+60000)}});
+ assert.equal(await count(),1,'a live lease still blocks uninstall');
+ await db.paymentRecord.update({where:{id:paymentId},data:{leaseUntil:new Date(1)}});
+ assert.equal(await count(),0,'a successful retry supersedes the closed attempt and expired lease');
+ assert.equal((await db.paymentRecord.findUnique({where:{id:paymentId}})).leaseToken,token,'uninstall preflight remains read-only');
 });
 
 test('uninstall includes framework plugin pending work only in the target application domain',{skip:!process.env.TEST_DATABASE_URL},async t=>{

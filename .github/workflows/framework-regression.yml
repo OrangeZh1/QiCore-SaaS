@@ -1,0 +1,39 @@
+name: 开源框架回归验证
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/console-and-framework-reliability-20261227
+
+permissions:
+  contents: read
+
+env:
+  PAYMENT_EXECUTION_ENABLED: 'false'
+  NUXT_TELEMETRY_DISABLED: '1'
+  NODE_OPTIONS: --max-old-space-size=4096
+  QICORE_QA_HEAP_MIB: '4096'
+
+jobs:
+  framework:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+      - name: 准备隔离测试工具
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mysql-server mysql-client redis-server redis-tools nginx-light zip
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:generate
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm test:source-start

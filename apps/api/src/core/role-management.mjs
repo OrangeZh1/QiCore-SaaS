@@ -4,6 +4,7 @@ import {z} from 'zod';
 import {fail} from './errors.mjs';
 import {platformPermissions} from './admin-auth.mjs';
 
+const effectivePermissions=role=>role.permissions.filter(p=>p!=='services.update');
 export const permissionCatalog=[
   {group:'素材管理',key:'materials.read',label:'查看素材库'},{group:'素材管理',key:'materials.write',label:'上传与管理素材'},
   {group:'工作台',key:'overview.read',label:'查看工作台'},
@@ -11,7 +12,7 @@ export const permissionCatalog=[
   {group:'账号管理',key:'accounts.read',label:'查看账号'},{group:'账号管理',key:'accounts.write',label:'管理账号与租户代登录'},
   {group:'权限管理',key:'roles.read',label:'查看角色'},{group:'权限管理',key:'roles.write',label:'管理角色'},
   {group:'系统设置',key:'settings.read',label:'查看配置'},{group:'系统设置',key:'settings.write',label:'修改配置'},
-  {group:'系统服务',key:'services.read',label:'查看授权、更新与环境'},{group:'系统服务',key:'services.update',label:'执行系统更新'},
+  {group:'系统服务',key:'services.read',label:'查看系统环境'},
   {group:'系统维护',key:'cache.read',label:'查看系统缓存'},{group:'系统维护',key:'cache.clear',label:'清理系统缓存'},{group:'系统维护',key:'tasks.read',label:'查看定时任务'},{group:'系统维护',key:'tasks.write',label:'管理定时任务'},
   {group:'数据安全',key:'backups.read',label:'查看与校验备份'},{group:'数据安全',key:'backups.create',label:'创建数据库备份'},{group:'数据安全',key:'backups.download',label:'下载加密备份'},{group:'数据安全',key:'backups.delete',label:'删除备份'},{group:'数据安全',key:'backups.restore',label:'还原数据库'},
   {group:'审计',key:'audit.read',label:'查看系统日志'},
@@ -36,7 +37,7 @@ export class RoleManagement{
     this.allow(s,'roles.read');const q=parse(querySchema,input),where={portal:'admin',...(q.q?{name:{contains:q.q}}:{}),...(q.status==='all'?{}:{enabled:q.status==='enabled'})};
     const [items,total]=await this.db.$transaction([this.db.adminRole.findMany({where,select,orderBy:[{createdAt:'asc'},{id:'asc'}],skip:(q.page-1)*q.pageSize,take:q.pageSize}),this.db.adminRole.count({where})]);
     const own=await this.db.adminAccount.findUnique({where:{id:s.id},select:{roleId:true}});
-    return{items:items.map(r=>({...r,userCount:r._count.accounts,editable:!r.systemCode&&r.id!==own?.roleId&&s.permissions.includes('roles.write')&&r.permissions.every(p=>s.permissions.includes(p))})),total,catalog:permissionCatalog.map(p=>({...p,grantable:s.permissions.includes(p.key)}))};
+    return{items:items.map(r=>({...r,permissions:effectivePermissions(r),userCount:r._count.accounts,editable:!r.systemCode&&r.id!==own?.roleId&&s.permissions.includes('roles.write')&&effectivePermissions(r).every(p=>s.permissions.includes(p))})),total,catalog:permissionCatalog.map(p=>({...p,grantable:s.permissions.includes(p.key)}))};
   }
   async create(s,body){
     this.allow(s,'roles.write');const input=parse(createSchema,body),payloadHash=createHash('sha256').update(JSON.stringify(input)).digest('hex');
@@ -59,7 +60,7 @@ export class RoleManagement{
       if(!role||role.portal!=='admin')fail('NOT_FOUND','角色不存在',404);
       if(role.systemCode)fail('ROLE_PROTECTED','内置角色不允许修改或停用',403);
       if(role.id===actor.roleId)fail('ROLE_SELF_PROTECTED','不能修改自己当前使用的角色',403);
-      this.grant(actor,role.permissions);this.grant(actor,input.permissions);
+      this.grant(actor,effectivePermissions(role));this.grant(actor,input.permissions);
       if(role.version!==input.version)fail('ROLE_CONFLICT','角色已被修改，请刷新后重试',409);
       if(await tx.adminRole.findFirst({where:{portal:'admin',name:input.name,id:{not:id}}}))fail('ROLE_NAME_EXISTS','角色名称已存在',409);
       const updated=await tx.adminRole.updateMany({where:{id,version:input.version},data:{name:input.name,permissions:input.permissions,enabled:input.enabled,version:{increment:1}}});

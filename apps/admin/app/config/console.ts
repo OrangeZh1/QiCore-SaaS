@@ -1,7 +1,7 @@
 import type {ConsoleMenuGroup,ConsoleMenuItem} from '../utils/console-navigation'
 export const platformConsole:{home:string;links:readonly ConsoleMenuItem[];groups:readonly ConsoleMenuGroup[]}={
   home:'/admin',
-  links:[],
+  links:[{label:'工作台',icon:'i-lucide-layout-dashboard',to:'/admin'}],
   groups:[
     {key:'tenants',label:'租户管理',icon:'i-lucide-building-2',items:[{label:'租户列表',icon:'i-lucide-building-2',to:'/admin/tenants'},{label:'SaaS用户',icon:'i-lucide-users',to:'/admin/saas-users'}]},
     {key:'materials',label:'素材管理',icon:'i-lucide-images',to:'/admin/materials',items:[{label:'素材管理',icon:'i-lucide-images',to:'/admin/materials'}]},

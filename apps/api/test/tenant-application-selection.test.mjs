@@ -24,8 +24,19 @@ test('tenant selection retains history, revokes old access and atomically enforc
  const publicPayment='f'.repeat(32);await db.paymentRecord.create({data:{id:publicPayment,tenantId:empty.id,applicationKey:'system',orderId:publicPayment,userId:'user',provider:'wechat',revisionId:randomUUID(),payerCipher:'fixture',amount:100,currency:'CNY',state:'CREATED',expiresAt}});
  await db.session.create({data:{token:'f'.repeat(64),tenantId:empty.id,applicationKey:'system',userId:'user',role:'user',expiresAt}});
  await assert.rejects(service.editTenant(s,empty.id,{name:empty.name,enabled:true,version:1,applicationKey:a}),{code:'APPLICATION_BUSY'});
+ const configure=(enabled,version)=>apps.configure(s,empty.id,a,{enabled,expiresAt:null,version});
+ await assert.rejects(configure(true,0),{code:'APPLICATION_BUSY'});
+ assert.equal(await db.session.count({where:{tenantId:empty.id,applicationKey:'system'}}),1);
  await db.paymentRecord.update({where:{id:publicPayment},data:{state:'CLOSED'}});
  const firstBinding=await service.editTenant(s,empty.id,{name:empty.name,enabled:true,version:1,applicationKey:a});assert.equal(await db.session.count(),0);await assert.rejects(apps.available(empty.id,'system'),{code:'APPLICATION_NOT_OPEN'});
+ const stopped=await configure(false,1);
+ await db.session.create({data:{token:'f'.repeat(64),tenantId:empty.id,applicationKey:'system',userId:'user',role:'user',expiresAt}});
+ await db.paymentRecord.update({where:{id:publicPayment},data:{state:'READY'}});
+ await assert.rejects(configure(true,stopped.version),{code:'APPLICATION_BUSY'});
+ await assert.rejects(service.editTenant(s,empty.id,{name:empty.name,enabled:true,version:firstBinding.version,applicationKey:b}),{code:'APPLICATION_BUSY'});
+ await db.paymentRecord.update({where:{id:publicPayment},data:{state:'CLOSED'}});
+ await configure(true,stopped.version);
+ assert.equal(await db.session.count({where:{tenantId:empty.id,applicationKey:'system'}}),0);
  await service.editTenant(s,empty.id,{name:empty.name,enabled:true,version:firstBinding.version,applicationKey:null});
  const tenantSession={_admin:true,role:'tenant',id:'owner',tokenHash:'c'.repeat(64),permissions:tenantPermissions,tenantIds:[tenant.id,empty.id,other.id]};
  const entry=()=>apps.entry(tenantSession,{tenantId:tenant.id});
@@ -45,8 +56,16 @@ test('tenant selection retains history, revokes old access and atomically enforc
  await assert.rejects(edit(null),{code:'APPLICATION_BUSY'});await db.paymentRecord.update({where:{id:paymentId},data:{state:'PAID'}});
  await db.paymentNotice.create({data:{id:'late-notice',paymentId,kind:'payment',payloadHash:'a'.repeat(64),payloadCipher:'fixture',state:'PENDING'}});
  await assert.rejects(edit(null),{code:'APPLICATION_BUSY'});await db.paymentNotice.update({where:{id:'late-notice'},data:{state:'DONE'}});
- await db.paymentRefund.create({data:{id:'refund',paymentId,reason:'fixture',state:'PENDING'}});await assert.rejects(edit(null),{code:'APPLICATION_BUSY'});await db.paymentRefund.update({where:{id:'refund'},data:{state:'SUCCESS'}});
+ await db.paymentRefund.create({data:{id:'refund',paymentId,reason:'fixture',state:'PENDING'}});await assert.rejects(edit(null),{code:'APPLICATION_BUSY'});
+ await db.paymentRefund.update({where:{id:'refund'},data:{state:'CLOSED'}});
+ await assert.rejects(edit(null),{code:'APPLICATION_BUSY'});
+ await db.paymentRefund.create({data:{id:'retry',paymentId,previousId:'refund',sequence:2,reason:'fixture',state:'SUCCESS'}});
+ await db.paymentRecord.update({where:{id:paymentId},data:{leaseToken:randomUUID(),leaseUntil:expiresAt}});
+ await assert.rejects(edit(null),{code:'APPLICATION_BUSY'});
+ await db.paymentRecord.update({where:{id:paymentId},data:{leaseUntil:new Date(1)}});
  tenant=await edit(null);assert.equal(tenant.application,null);assert.equal(await db.session.count(),0);assert.equal(await db.adminSession.count(),2);
+ const released=await db.paymentRecord.findUniqueOrThrow({where:{id:paymentId}});
+ assert.equal(released.leaseToken,null);assert.equal(released.leaseUntil,null);
  const retained=await db.tenantApplication.findUnique({where});assert.equal(retained.activeSlot,null);assert.equal(retained.enabled,false);assert.deepEqual(retained.config,original.config);assert.equal(retained.configVersion,7);assert.equal(await db.tenantMiniAdSetting.count(),1);
  await assert.rejects(apps.available(tenant.id,a),{code:'APPLICATION_NOT_OPEN'});
  const vacant=await entry();assert.equal(vacant.access,'no-applications');assert.deepEqual(vacant.permissions,['tenant:settings.read']);assert.deepEqual(vacant.tenant.consoleRoutes,[]);assert.equal(vacant.tenant.application,null);
@@ -62,6 +81,6 @@ test('tenant selection retains history, revokes old access and atomically enforc
  await db.adminSession.create({data:{tokenHash:'c'.repeat(64),csrfHash:'d'.repeat(64),adminId:'owner',portal:'tenant',expiresAt}});
  // A previously installed application can be cancelled even when its code is absent.
  applications.delete(b);const unloaded=await entry();assert.deepEqual(unloaded.permissions,['tenant:settings.read']);assert.equal(unloaded.tenant.application.state,'not-installed');tenant=await edit(null);assert.equal(tenant.application,null);
- assert.equal(await db.paymentRecord.count({where:{tenantId:tenant.id}}),1);assert.equal(await db.paymentRefund.count(),1);assert.equal(await db.paymentNotice.count(),1);
+ assert.equal(await db.paymentRecord.count({where:{tenantId:tenant.id}}),1);assert.equal(await db.paymentRefund.count(),2);assert.equal(await db.paymentNotice.count(),1);
  assert.ok((await db.audit.findMany({where:{tenantId:tenant.id,action:'tenant.edit'}})).some(row=>row.details.previousApplicationKey===a&&row.details.applicationKey===b));
 });

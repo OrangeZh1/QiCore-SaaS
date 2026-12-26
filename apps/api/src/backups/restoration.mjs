@@ -13,10 +13,24 @@ const messages={BACKUP_RESTORE_INCOMPATIBLE:'备份的数据库、版本或结�
 export class Restoration{
   constructor(backups,{pause=async()=>{},brand=async()=>null,url=process.env.BACKUP_RESTORE_DATABASE_URL||(process.env.NODE_ENV==='production'?null:backups.url),runtimeUrl=process.env.DATABASE_URL||backups.url,binary=process.env.BACKUP_MYSQL_PATH}={}){this.backups=backups;this.db=backups.db;this.archive=backups.archive;this.pause=pause;this.brand=brand;this.url=url;this.runtimeUrl=runtimeUrl;const dump=this.archive?.binary||'mysqldump';this.binary=binary||(/[\\/]/.test(dump)?join(dirname(dump),process.platform==='win32'?'mysql.exe':'mariadb'):'mysql');this.job=null;this.maintenance=false;this.startupBlocked=false}
   state(){return this.archive?.store?.read('restore-state.json')||null}
-  bootGuard(){const s=this.state();if(s&&['running','recovery_required'].includes(s.status)){this.startupBlocked=true;this.maintenance=true;if(s.status==='running'){s.status='recovery_required';s.stage='interrupted';s.message=messages.BACKUP_RESTORE_INTERRUPTED;this.save(s)}return true}return false}
+  bootGuard(){
+    const s=this.state();
+    if(s&&['running','recovery_required'].includes(s.status)){
+      this.startupBlocked=true;this.maintenance=true;
+      if(s.status==='running'){s.status='recovery_required';s.stage='interrupted';s.message=messages.BACKUP_RESTORE_INTERRUPTED;this.save(s)}
+      return true;
+    }
+    // Archive recovery closes only locks that can be proven safe to release.
+    if(this.archive?.operation()?.kind==='restore'){this.startupBlocked=true;this.maintenance=true;return true}
+    return false;
+  }
   get active(){return this.maintenance||this.startupBlocked}
   save(s){this.archive.store.write('restore-state.json',s);this.archive.protect(this.archive.store.path('restore-state.json'))}
-  summary(){const s=this.state();return s?{id:s.id,status:s.status,stage:s.stage,message:s.message||'',createdAt:s.createdAt,finishedAt:s.finishedAt||null}:null}
+  summary(){
+    const s=this.state();if(!s)return null;
+    const pending=this.active&&['completed','rolled_back','failed'].includes(s.status);
+    return{id:s.id,status:pending?'release_pending':s.status,stage:pending?'release_pending':s.stage,message:pending?'数据库操作已结束，维护锁待释放，请联系管理员检查后重启服务':s.message||'',createdAt:s.createdAt,finishedAt:s.finishedAt||null};
+  }
   mac(text){return createHmac('sha256',this.archive.key()).update(text).digest('hex')}
   statusToken(s){return this.mac('restore-status:'+s.id+':'+s.actorId+':'+s.expiresAt)}
   status(body){const s=this.state();if(!s||body?.id!==s.id||Date.now()>s.expiresAt||typeof body?.token!=='string'||!/^[a-f0-9]{64}$/.test(body.token)||!timingSafeEqual(Buffer.from(body.token,'hex'),Buffer.from(this.statusToken(s),'hex')))fail('FORBIDDEN','无效的还原状态凭据',403);return this.summary()}
@@ -42,7 +56,12 @@ export class Restoration{
     if(this.active||this.job)fail('BACKUP_OPERATION_BUSY',messages.BACKUP_OPERATION_BUSY,409);await this.config();await this.assertActor(s);
     this.archive.acquireOperation('restore',plan.id);
     const state={...plan,actorName:s.nickname||s.username||'管理员',status:'running',stage:'draining',createdAt:new Date().toISOString(),expiresAt:Date.now()+2*3600000,message:'正在暂停写入',protectionId:null,finishedAt:null,retainedIds:[...new Set([...(old?.retainedIds||[]),old?.backupId,old?.protectionId].filter(Boolean))]};
-    try{state.brand=await this.brand();this.save(state);this.maintenance=true}catch(e){this.archive.releaseOperation('restore',plan.id);throw e}
+    try{state.brand=await this.brand();this.save(state);this.maintenance=true}catch(e){
+      // A post-rename permissions failure can leave a durable running journal.
+      if(this.state()?.id===plan.id)this.maintenance=true;
+      else this.archive.releaseOperation('restore',plan.id);
+      throw e;
+    }
     this.job=delay(100).then(()=>this.run(s,state)).finally(()=>{this.job=null});this.job.catch(()=>{});return{...this.summary(),token:this.statusToken(state)};
   }
   async purgeAndAudit(state,action){await this.db.$connect();await this.db.$transaction([this.db.adminDelegation.deleteMany(),this.db.adminSession.deleteMany(),this.db.session.deleteMany()]);await this.db.audit.create({data:{id:randomUUID(),scope:'platform',tenantId:'__platform__',actor:state.actorId,action,details:{backupId:state.backupId,protectionId:state.protectionId}}})}
@@ -53,13 +72,31 @@ export class Restoration{
       stage('protecting','正在创建还原前保护备份');state.protectionId='backup-'+randomUUID();this.save(state);
       const protection=await this.archive.start({id:state.protectionId,source:'pre_restore',actorId:s.id,actorName:state.actorName,version:this.backups.version(),taskId:state.id,url:this.url}).completion;
       if(protection.status!=='completed'||protection.verification!=='passed'||protection.migrationHash!==state.migrationHash)throw Error('BACKUP_PROTECTION_FAILED');
+      this.archive.markRestoreImport(state.id);
       await this.db.$disconnect();state.importStarted=true;stage('importing','正在还原数据库');importing=true;await this.archive.importDatabase(state.backupId,this.url,this.binary,state.migrationHash);await this.db.$connect();if(await migrationFingerprint(this.db)!==state.migrationHash)throw Error('BACKUP_RESTORE_INCOMPATIBLE');
-      stage('finishing','正在校验并撤销旧会话');await this.purgeAndAudit(state,'backup.restore');state.status='completed';state.message='还原完成，请重新登录';state.stage='complete';state.finishedAt=new Date().toISOString();this.save(state);this.maintenance=false;this.archive.releaseOperation('restore',state.id);
+      stage('finishing','正在校验并撤销旧会话');await this.purgeAndAudit(state,'backup.restore');state.status='completed';state.message='还原完成，请重新登录';
     }catch(e){
-      if(importing&&state.protectionId){try{stage('rolling_back','还原未完成，正在恢复还原前数据');await this.db.$disconnect();await this.archive.importDatabase(state.protectionId,this.url,this.binary,state.migrationHash);await this.purgeAndAudit(state,'backup.restore.rollback');state.status='rolled_back';state.message='还原失败，已恢复还原前数据，请重新登录'}catch{state.status='recovery_required';state.message='还原及回退未完成，系统保持维护状态，请使用保护性备份进行人工恢复'}}
+      if(importing&&state.protectionId){
+        try{
+          stage('rolling_back','还原未完成，正在恢复还原前数据');await this.db.$disconnect();
+          await this.archive.importDatabase(state.protectionId,this.url,this.binary,state.migrationHash);
+          await this.db.$connect();
+          if(await migrationFingerprint(this.db)!==state.migrationHash)throw Error('RESTORED_SCHEMA_MISMATCH');
+          await this.purgeAndAudit(state,'backup.restore.rollback');
+          state.status='rolled_back';state.message='还原失败，已恢复还原前数据，请重新登录';
+        }catch{state.status='recovery_required';state.message='还原及回退未完成，系统保持维护状态，请使用保护性备份进行人工恢复'}
+      }
       else{state.status='failed';state.message=messages[e.code]||messages[e.message]||'还原未开始，现有数据保持不变'}
-      state.stage=state.status;state.finishedAt=new Date().toISOString();this.save(state);if(state.status!=='recovery_required'){this.maintenance=false;this.archive.releaseOperation('restore',state.id)}
-    }return this.summary();
+    }
+    // Once data and audit are committed, a journal or lock error must never
+    // launch a second import. Keep maintenance until closeout is durable.
+    state.stage=state.status==='completed'?'complete':state.status;
+    state.finishedAt=new Date().toISOString();this.save(state);
+    if(state.status!=='recovery_required'){
+      try{if(this.archive.releaseOperation('restore',state.id))this.maintenance=false}
+      catch{/* The terminal journal and remaining lock allow safe startup closeout. */}
+    }
+    return this.summary();
   }
   async close(){await this.job}
 }

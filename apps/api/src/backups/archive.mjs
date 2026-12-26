@@ -63,8 +63,18 @@ export class BackupArchive{
   read(id){const file=this.file(id,'.json');if(!existsSync(file))return null;if(!lstatSync(file).isFile())fail('BACKUP_RECORD_INVALID');const r=JSON.parse(readFileSync(file,'utf8'));if(r.id!==id)fail('BACKUP_RECORD_INVALID');return r}
   save(record){this.file(record.id,'.json');this.store.write(record.id+'.json',record);this.protect(this.file(record.id,'.json'))}
   operation(){const path=join(this.root,'operation.lock');noLinks(path);return existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null}
-  acquireOperation(kind,taskId){const current=this.operation();if(current){if(kind==='update'&&current.kind===kind&&current.taskId===taskId)return;fail('BACKUP_OPERATION_BUSY')}if(existsSync(join(this.root,'backup.lock')))fail('BACKUP_BUSY');const path=join(this.root,'operation.lock'),fd=openSync(path,'wx',0o600);try{writeFileSync(fd,JSON.stringify({kind,taskId,pid:process.pid,host:hostname()}));fsyncSync(fd);this.protect(path)}catch(e){closeSync(fd);unlinkSync(path);throw e}closeSync(fd)}
-  releaseOperation(kind,taskId){const current=this.operation();if(current?.kind===kind&&current.taskId===taskId)unlinkSync(join(this.root,'operation.lock'))}
+  acquireOperation(kind,taskId){const current=this.operation();if(current){if(kind==='update'&&current.kind===kind&&current.taskId===taskId)return;fail('BACKUP_OPERATION_BUSY')}if(existsSync(join(this.root,'backup.lock')))fail('BACKUP_BUSY');const path=join(this.root,'operation.lock'),fd=openSync(path,'wx',0o600);try{writeFileSync(fd,JSON.stringify({kind,taskId,pid:process.pid,host:hostname(),...(kind==='restore'?{restorePhase:'preparing'}:{})}));fsyncSync(fd);this.protect(path)}catch(e){closeSync(fd);unlinkSync(path);throw e}closeSync(fd)}
+  releaseOperation(kind,taskId){
+    const current=this.operation();if(!current)return true;
+    if(current.kind!==kind||current.taskId!==taskId)return false;
+    unlinkSync(join(this.root,'operation.lock'));return true;
+  }
+  markRestoreImport(taskId){
+    const owner=this.operation();
+    if(owner?.kind!=='restore'||owner.taskId!==taskId||owner.pid!==process.pid||owner.host!==hostname())fail('RECOVERY_OWNER_MISMATCH');
+    this.store.write('operation.lock',{...owner,restorePhase:'importing'});
+    this.protect(this.store.path('operation.lock'));
+  }
   trackChild(lockName,pid){const owner=this.store.read(lockName);if(owner){owner.childPid=pid||null;this.store.write(lockName,owner);this.protect(this.store.path(lockName))}}
   protectedReason(record){
     const restore=this.store.read('restore-state.json');if(restore&&[restore.backupId,restore.protectionId,...(restore.retainedIds||[])].includes(record.id))return '该备份被还原恢复流程引用';
@@ -80,6 +90,15 @@ export class BackupArchive{
     if(existsSync(lock)){const owner=JSON.parse(readFileSync(lock,'utf8'));if(owner.host!==hostname()||!Number.isSafeInteger(owner.pid)||alive(owner.pid)||(owner.childPid&&alive(owner.childPid)))return;const r=this.read(owner.id);if(r?.status==='running'){r.status='failed';r.stage='interrupted';r.error='BACKUP_INTERRUPTED';r.finishedAt=new Date().toISOString();this.save(r)}this.cleanupWork(owner.id);const partial=this.file(owner.id,'.partial');if(existsSync(partial))unlinkSync(partial);unlinkSync(lock)}
     if(!existsSync(lock))for(const r of this.list().filter(r=>r.schema==='zjz-backup-v2'&&r.status==='running')){r.status='failed';r.stage='interrupted';r.error='BACKUP_INTERRUPTED';r.finishedAt=new Date().toISOString();this.save(r);this.cleanupWork(r.id);const partial=this.file(r.id,'.partial');if(existsSync(partial))unlinkSync(partial)}
     if(operation&&['backup','read','delete'].includes(operation.kind))this.releaseOperation(operation.kind,operation.taskId);
+    if(operation?.kind==='restore'){
+      // Both owner and child are gone. Only a committed outcome or a new lock
+      // known to predate the restore journal can be closed without operator recovery.
+      const state=this.store.read('restore-state.json');
+      const terminal=state&&['completed','rolled_back','failed'].includes(state.status);
+      const committed=terminal&&state.id===operation.taskId;
+      const unstarted=operation.restorePhase==='preparing'&&!operation.childPid&&(!state||terminal&&state.id!==operation.taskId);
+      if(committed||unstarted)this.releaseOperation('restore',operation.taskId);
+    }
   }
   start({id,source,actorId,actorName,version,url,accountMode='existing',taskId=/** @type {string|null} */(null)}){
     if(this.closing)fail('BACKUP_STOPPING');

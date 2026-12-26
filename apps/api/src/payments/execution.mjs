@@ -27,6 +27,7 @@ const key=v=>{if(typeof v!=='string'||!/^[a-zA-Z0-9_-]{1,64}$/.test(v))fail('PAY
 const mismatch=()=>fail('PAYMENT_RECEIPT_MISMATCH','支付凭证与原订单不匹配',409);
 const when=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
 const cents=v=>Number.isSafeInteger(v)&&v>=0;
+const miniBalanceIdentity=s=>s.authProvider==='wechat';
 
 export class PaymentExecution {
   constructor(db,settings,applications,{gateway=new WechatTransport(),alipayGateway=undefined,virtualGateway=undefined,enabled=process.env.PAYMENT_EXECUTION_ENABLED==='true',origin=()=>process.env.PUBLIC_API_ORIGIN,h5=/** @type {any} */(null)}={}) {
@@ -55,7 +56,7 @@ export class PaymentExecution {
   payer(p){return this.payerData(p).openId}
   async balanceClient(s,context={}){
     let origin;try{if(context.origin){const u=new URL(context.origin);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error();origin=u}}catch{fail('PAYMENT_CLIENT_UNVERIFIED','支付入口无法核验，请从当前站点重新进入',400)}
-    if(s.authProvider==='wechat'&&(!origin||origin.hostname==='servicewechat.com'))return'mini';
+    if(miniBalanceIdentity(s)&&(!origin||origin.hostname==='servicewechat.com'))return'mini';
     if(origin){if(!this.h5||origin.protocol!=='https:'&&process.env.NODE_ENV==='production')fail('PAYMENT_CLIENT_UNVERIFIED','支付入口无法核验',400);await this.h5.resolve({host:origin.host,tenantId:s.tenantId,applicationKey:s.applicationKey});return /MicroMessenger/i.test(context.userAgent||'')||!context.userAgent&&s.authProvider==='wechat-official'?'official':'h5'}
     if(s.authProvider==='wechat-official')return'official';
     fail('PAYMENT_CLIENT_UNVERIFIED','支付入口无法核验，请从当前站点重新进入',400);
@@ -181,7 +182,10 @@ export class PaymentExecution {
         }
         if(!reason&&p&&(p.paidAt||terminal(p)&&p.state!=='CLOSED'||p.state==='CLOSED'&&p.closeReason!=='switch'||p.closeRequested&&p.closeReason!=='switch'))reason='当前支付不能切换，请查询原订单';
         if(!reason&&requiresSwitch&&!this.enabled)reason='支付执行尚未开放，待渠道联调';
-        if(!reason&&provider==='balance')reason=balanceReason?.message||(order.currency!=='CNY'?'余额仅支持人民币订单':(balance?.amount||0n)<BigInt(order.amount)?'可用余额不足':null);
+        if(!reason&&provider==='balance'){
+          if(client==='mini'&&!miniBalanceIdentity(s))reason='请使用当前小程序的微信身份重新登录';
+          else reason=balanceReason?.message||(order.currency!=='CNY'?'余额仅支持人民币订单':(balance?.amount||0n)<BigInt(order.amount)?'可用余额不足':null);
+        }
         if(!reason&&provider!=='balance'){
           if(!this.enabled)reason='支付执行尚未开放，待渠道联调';
           else if(resuming){try{reason=await this.pendingPaymentReason(db,s,client,p)}catch(e){if(!(e instanceof Fault))throw e;reason=e.message}}

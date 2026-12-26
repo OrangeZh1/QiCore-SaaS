@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Recharge} from '../src/core/recharge.mjs';
+import {Recharge,rechargePayments} from '../src/core/recharge.mjs';
+import {AfterSales} from '../src/core/after-sales.mjs';
 import {PaymentExecution} from '../src/payments/execution.mjs';
 
 const scope={tenantId:'site-a',applicationKey:'system',userId:'member-a'};
@@ -50,4 +51,23 @@ test('recharge pagination reads attempts for the requested page only and keeps f
  assert.equal(result.page,2);assert.deepEqual(result.items.map(o=>o.id),['20','21','22','23','24']);
  assert.deepEqual(calls[0][1].where,{...scope,consumerDeletedAt:null,kind:'balance_recharge',status:{in:['paid','partial_refund','refund_pending','compensation_due']},OR:[{id:{contains:'12'}},{userId:{contains:'12'}}]});
  assert.deepEqual(calls[2][1].where.OR,orders.slice(20).map(o=>({...scope,orderId:o.id})));
+});
+
+test('system order categories preserve recharge pagination and never substitute recharges for legacy packages',async()=>{
+ const {db,service,calls}=fixture(Array.from({length:12},(_,i)=>order(String(i))),[]);
+ const adapter=rechargePayments(service,'system',{orders:(tx,s,q)=>service.list(tx,s,q)});
+ let authorized=0;
+ service.wallet.authorize=async(tx,s)=>{assert.equal(tx,db);assert.equal(s,scope);authorized++};
+ const payments=new PaymentExecution(db,{apps:{transaction:fn=>fn(db)}},{system:adapter});
+ const sales=new AfterSales(db,payments),filter={page:'2',pageSize:'10',status:'paid'};
+ const result=await sales.consumerOrders(scope,{...filter,category:'all'});
+ assert.equal(result.page,2);assert.equal(result.total,12);assert.deepEqual(result.items.map(row=>row.id),['10','11']);
+ assert.deepEqual(result,await sales.consumerOrders(scope,filter));
+ const count=calls.length;
+ assert.deepEqual(await sales.consumerOrders(scope,{...filter,category:'packages'}),{items:[],total:0,page:1,pageSize:10});
+ assert.equal(authorized,3);
+ assert.equal(calls.slice(count).some(([name])=>name==='orders'||name==='count'),false);
+ await assert.rejects(sales.consumerOrders(scope,{category:'other'}),{code:'AFTER_SALE_INPUT_INVALID'});
+ const app=rechargePayments(service,'sample',{ordersWithRecharge:async(tx,s,q)=>q});
+ assert.deepEqual(await app.orders(db,scope,{category:'packages'}),{category:'packages'});
 });

@@ -41,6 +41,30 @@ test('forged H5 channel and method queries are rejected for a mini-program sessi
  await assert.rejects(engine.pay(s,'order',{channel:'h5'},{origin:'https://site.example',ip:'127.0.0.1'}),{code:'PAYMENT_CLIENT_MISMATCH'});
 });
 
+test('mini balance offers require the same WeChat identity as payment execution',async()=>{
+ const db={tenantPaymentRevision:{findMany:async()=>[]},paymentRecord:{findFirst:async()=>null}};
+ const adapter={authorize:async()=>{},lock:async()=>({userId:'user',amount:199,currency:'CNY'}),payable:async()=>{}};
+ const engine=new PaymentExecution(db,{apps:{transaction:fn=>fn(db)}},{app:adapter},{enabled:false,h5:{resolve:async()=>{}}});
+ engine.balance.wallet.account=async()=>({amount:500n});
+ const balance=[{provider:'balance',enabled:true}];
+ engine.clientPolicy.read=async()=>({version:1,config:{mini:balance,h5:balance,official:balance}});
+ const session={tenantId:'site',applicationKey:'app',userId:'user'};
+ for(const authProvider of [null,'sms','wechat-official','wechat']){
+  const s={...session,authProvider},[method]=(await engine.methods(s,'order',{client:'mini'})).methods;
+  assert.equal(method.available,authProvider==='wechat');
+  if(authProvider==='wechat'){
+   assert.equal(await engine.balanceClient(s,{}),'mini');
+   assert.equal(await engine.balanceClient(s,{origin:'https://servicewechat.com'}),'mini');
+  }else{
+   assert.match(method.reason,/微信身份重新登录/);
+   if(authProvider==='wechat-official')assert.equal(await engine.balanceClient(s,{}),'official');
+   else await assert.rejects(engine.pay(s,'order',{provider:'balance'},{}),{code:'PAYMENT_CLIENT_UNVERIFIED'});
+   assert.equal((await engine.methods(s,'order',{client:'h5'})).methods[0].available,true);
+   assert.equal(await engine.balanceClient(s,{origin:'https://site.example',userAgent:'Browser'}),'h5');
+  }
+ }
+});
+
 let ordinaryKeys;
 function historicalPayment(provider){
  if(provider==='wechat'&&!ordinaryKeys){

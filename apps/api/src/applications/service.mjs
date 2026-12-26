@@ -5,6 +5,7 @@ import {fail} from '../core/errors.mjs';
 import {isRetryableTransactionError,waitForTransactionRetry} from '../core/transaction-errors.mjs';
 import {application,applicationCatalog,hasApplicationPermission} from './registry.mjs';
 import {frameworkKey,frameworkDefinition} from './framework.mjs';
+import {pendingPaymentWork,reclaimExpiredPaymentLeases} from '../payments/pending-work.mjs';
 
 const active=row=>row?.enabled&&(!row.expiresAt||row.expiresAt.getTime()>Date.now());
 const target=z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
@@ -66,13 +67,7 @@ export class TenantApplications {
   this.assertLicensed(key);return row;
  }
  async assertCanRelease(db,tenantId,key){
-  const scope={tenantId,applicationKey:key};
-  const [payments,refunds,notices]=await Promise.all([
-   db.paymentRecord.count({where:{...scope,OR:[{state:{notIn:['PAID','PARTIAL_REFUND','REFUNDED','CLOSED']}},{leaseUntil:{not:null}}]}}),
-   db.paymentRefund.count({where:{payment:scope,state:{notIn:['SUCCESS','CLOSED','REJECTED']}}}),
-   db.$queryRaw`SELECT COUNT(*) AS total FROM PaymentNotice n INNER JOIN PaymentRecord p ON p.id=n.paymentId WHERE p.tenantId=${tenantId} AND p.applicationKey=${key} AND n.state<>'DONE'`,
-  ]);
-  if(payments||refunds||Number(notices[0]?.total))fail('APPLICATION_BUSY','应用仍有待完成的支付、退款或通知，请处理完成后再取消或更换',409);
+  if(await pendingPaymentWork(db,key,tenantId))fail('APPLICATION_BUSY','应用仍有待完成的支付、退款或通知，请处理完成后再取消或更换',409);
   const app=key===frameworkKey?application(frameworkKey):applicationCatalog().find(item=>item.key===key);
   for(const task of app?application(key).pendingTasks||[]:[]){
    // Only trusted descriptor identifiers enter SQL. Values always remain parameters.
@@ -81,17 +76,24 @@ export class TenantApplications {
    if(Number(rows[0]?.total))fail('APPLICATION_BUSY','应用仍有待完成的业务任务，请处理完成后再取消或更换',409);
   }
  }
+ async leaveDomain(db,tenantId,key){
+  await this.assertCanRelease(db,tenantId,key);
+  await reclaimExpiredPaymentLeases(db,tenantId,key,new Date());
+  await db.session.deleteMany({where:{tenantId,applicationKey:key}});
+ }
+ bindingIsLive(row){
+  return row?.activeSlot===1&&active(row)&&applicationCatalog().some(app=>app.key===row.applicationKey)&&this.licenseAllowed(row.applicationKey);
+ }
  async selectTenant(db,tenantId,key){
   await db.$queryRaw`SELECT id FROM Tenant WHERE id=${tenantId} FOR UPDATE`;
   const before=await db.tenantApplication.findFirst({where:{tenantId,activeSlot:1}});
   if((before?.applicationKey??null)===key)return before;
+  // A disabled, expired or unloaded binding still owns its slot, but system
+  // can also have live sessions and unfinished work during that interval.
+  if(key&&!this.bindingIsLive(before))await this.leaveDomain(db,tenantId,frameworkKey);
   if(before){
-   await this.assertCanRelease(db,tenantId,before.applicationKey);
+   await this.leaveDomain(db,tenantId,before.applicationKey);
    await db.tenantApplication.update({where:{tenantId_applicationKey:{tenantId,applicationKey:before.applicationKey}},data:{activeSlot:null,enabled:false,version:{increment:1}}});
-   await db.session.deleteMany({where:{tenantId,applicationKey:before.applicationKey}});
-  }else if(key){
-   await this.assertCanRelease(db,tenantId,frameworkKey);
-   await db.session.deleteMany({where:{tenantId,applicationKey:frameworkKey}});
   }
   return key?this.bindTenant(db,tenantId,key):null;
  }
@@ -173,6 +175,7 @@ export class TenantApplications {
    const where={tenantId_applicationKey:{tenantId,applicationKey:key}};
    if((before?.version??0)!==q.version)fail('APPLICATION_CONFLICT','应用开通信息已变更，请刷新',409);
    const data={activeSlot:1,enabled:q.enabled,expiresAt:q.expiresAt?new Date(q.expiresAt):null};
+   if(active(data)&&!this.bindingIsLive(before))await this.leaveDomain(db,tenantId,frameworkKey);
    const row=before?await db.tenantApplication.update({where,data:{...data,version:{increment:1}}}):await db.tenantApplication.create({data:{tenantId,applicationKey:key,...data,config:app.validateConfig(app.defaultConfig())}});
    if(!before&&app.consumers)await initializeMemberLevels(db,tenantId,key);
    if(!active(row))await db.session.deleteMany({where:{tenantId,applicationKey:key}});
@@ -211,7 +214,14 @@ export class TenantApplications {
    const consoleRoutes=state==='available'?(application(app.key).consoleRoutes||[]).filter(route=>hasApplicationPermission(permissions,app.key,route.permission)):[];
    return{key:app.key,name:app.name,state,expiresAt:row?.expiresAt??null,consoleRoutes};
   });
-  const systemRoutes=applications.some(app=>app.state==='available')?[]:(application(frameworkKey).consoleRoutes||[]).filter(route=>hasApplicationPermission(permissions,frameworkKey,route.permission)).map(route=>({...route,applicationKey:frameworkKey}));
+  // A live application that the current role cannot access still owns the
+  // site's client domain. Do not fall back to system grants in that case.
+  const domain=applications.find(app=>app.state==='available'||app.state==='forbidden')?.key??frameworkKey;
+  const definition=application(domain);
+  tenant.clientAccess={key:domain,
+   permissions:definition.permissions.filter(p=>hasApplicationPermission(permissions,domain,p)&&hasApplicationPermission(s.permissions,domain,p)),
+   features:['consumers','payments','pointsLedger','transactions','decoration','helpCenter','sms','subscriptions','wechatMini','wechatOfficial'].filter(f=>!!definition[f])};
+  const systemRoutes=domain!==frameworkKey?[]:(definition.consoleRoutes||[]).filter(route=>tenant.clientAccess.permissions.includes(route.permission)).map(route=>({...route,applicationKey:frameworkKey}));
   tenant.consoleRoutes=[...applications.flatMap(app=>app.consoleRoutes.map(route=>({...route,applicationKey:app.key}))),...systemRoutes];
   tenant.application=rows[0]?(applications.find(app=>app.key===rows[0].applicationKey)||{key:rows[0].applicationKey,name:'应用未加载',state:'not-installed',expiresAt:rows[0].expiresAt,consoleRoutes:[]}):null;
   const selected=q.applicationKey?applications.find(app=>app.key===q.applicationKey)||null:null;

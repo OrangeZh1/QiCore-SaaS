@@ -49,4 +49,10 @@ await storage.remove(ref, scope)
 
 ## 2026-10-26 站点存储
 
-受信应用通过 `storage.publicPolicy(siteId)` 或 `storage.publicPolicy({tenantId})` 读取本站当前策略，新应用必须显式提供站点；旧版已安装应用的无参调用暂时维持平台策略，实际上传仍由 uploadTarget 按站点核验。`uploadTarget(scope, revisionId)` 按实际站点选择平台或独立存储；配置改变时仍拒绝旧版本请求。新文件使用可辨识的 `sites/siteId/applications/applicationKey/users/用户摘要` 路径，旧引用保持可读。已存在输入的 `outputTarget` 继续返回原版本，不在切换配置时转移历史内容。
+受信应用通过 `storage.publicPolicy(siteId)` 或 `storage.publicPolicy({tenantId})` 读取本站当前策略，新应用必须显式提供站点。旧版已安装应用的无参调用暂时维持平台策略。`uploadTarget(scope, revisionId)` 按实际站点选择平台或独立存储，配置改变时仍拒绝旧版本请求。已存在输入的 `outputTarget` 继续返回原版本，切换配置时保留历史内容。
+
+## 消费者对象的访问与大小
+
+新消费者文件使用 `sites/siteId/applications/applicationKey/users/用户摘要/private/文件名`。存储服务从持久化对象键识别访问策略。OSS 和 COS 写入私有对象，服务端以临时签名读取。七牛只允许向已核验的私有桶写入消费者文件。若桶公开或状态无法核实，上传会返回 `STORAGE_PRIVATE_REQUIRED`，不会回退到本地。公共素材的资源域名和访问策略保持原样。
+
+历史文件继续按原版本的访问策略读取和删除。本次修改不迁移旧对象，也不撤回既有公开链接。如历史消费者对象曾公开，需单独核对访问权限和缓存后安排迁移。应用上传和读取均按文件所在存储版本的 `maxFileMb` 限制大小，未设置上限的旧版本按 20 MiB 处理。

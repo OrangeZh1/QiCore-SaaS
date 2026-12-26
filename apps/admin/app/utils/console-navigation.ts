@@ -5,7 +5,7 @@ export type ConsoleMenuGroup = { to?: string; key: string; label: string; icon: 
 
 export const normalizeConsolePath = (path: string) => path.replace(/\/+$/, '') || '/'
 // Use the server's effective grants for both navigation and direct page access.
-const pagePermissions: Record<string, string[]> = { '': ['overview.read'], updates: ['services.read'], tenants: ['tenants.read'], 'saas-users': ['accounts.read'], administrators: ['accounts.read'], roles: ['roles.read'], site: ['settings.read'], storage: ['settings.read'], 'system-logs': ['audit.read'], environment: ['services.read'], 'data-security': ['backups.read'], 'system-cache': ['cache.read'], 'scheduled-tasks': ['tasks.read'], materials: ['materials.read'] }
+const pagePermissions: Record<string, string[]> = { '': ['overview.read'], tenants: ['tenants.read'], 'saas-users': ['accounts.read'], administrators: ['accounts.read'], roles: ['roles.read'], site: ['settings.read'], storage: ['settings.read'], 'system-logs': ['audit.read'], environment: ['services.read'], 'data-security': ['backups.read'], 'system-cache': ['cache.read'], 'scheduled-tasks': ['tasks.read'], materials: ['materials.read'] }
 
 type MenuProfile = { permissions: string[]; isOwner?: boolean }
 export function platformLanding(profile:MenuProfile){

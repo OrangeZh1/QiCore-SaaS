@@ -15,8 +15,14 @@ for(const [ip,bits] of [['::',128],['::1',128],['fc00::',7],['fe80::',10],['ff00
 // Node also matches IPv4 against mapped-IPv6 rules; apply this rule only to IPv6 answers.
 const mapped=new BlockList();mapped.addSubnet('::ffff:0:0',96,'ipv6');
 export function privateDomain(value){if(!value)return '';const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.port&&url.port!=='443'||url.pathname!=='/'||isIP(url.hostname)||!url.hostname.includes('.'))throw Error('PRIVATE_DOMAIN_INVALID');return url.origin}
+// This namespace is reserved for new consumer objects. Existing keys continue
+// to follow their immutable revision, including older public resource domains.
+const privateObject=key=>/^sites\/[^/]+\/applications\/[^/]+\/users\/[^/]+\/private\//.test(key);
+export function applicationObjectConfig(config,key){
+  return privateObject(key)?{...config,access:'private'}:config;
+}
 export function publicObjectUrl(provider,config,key){
-  if(provider==='local'||config.access!=='public')return null;
+  if(provider==='local'||config.access!=='public'||privateObject(key))return null;
   if(!/^[a-zA-Z0-9][a-zA-Z0-9/_-]*\.[a-z0-9]+$/.test(key)||key.split('/').some(part=>!part||part==='.'||part==='..'))throw Error('INVALID_OBJECT_KEY');
   const domain=privateDomain(config.privateDomain);if(!domain)throw Error('STORAGE_DOMAIN_REQUIRED');
   return domain+'/'+key.split('/').map(encodeURIComponent).join('/');
@@ -46,7 +52,14 @@ export class StorageProviders {
   }
   async put(p,c,k,key,bytes,mime='application/octet-stream'){
     if(p==='local')return putLocal(this.root,key,bytes);
-    if(c.access!=='public')await this.checkPrivate(p,c,k);
+    // OSS/COS accept per-object ACLs. Qiniu privacy is bucket-wide, so a
+    // public or unverifiable bucket must fail before sending consumer bytes.
+    const consumer=privateObject(key);
+    if(consumer&&p==='qiniu'){
+      try{await this.checkPrivate(p,c,k)}
+      catch(e){throw e?.message==='BUCKET_NOT_PRIVATE'?e:Error('BUCKET_LOOKUP_FAILED')}
+    }else if(!consumer&&c.access!=='public')await this.checkPrivate(p,c,k);
+    if(consumer&&c.access==='public')c=applicationObjectConfig(c,key);
     if(p==='oss')await this.oss(c,k).put(key,bytes,{mime,headers:{'x-oss-object-acl':c.access==='public'?'public-read':'private'}});
     else if(p==='cos')await this.cos(k).putObject({Bucket:c.bucket,Region:c.region,Key:key,Body:bytes,ContentType:mime,ACL:c.access==='public'?'public-read':'private'});
     else{const client=this.qiniu(k),token=new qiniu.rs.PutPolicy({scope:c.bucket+':'+key,expires:60}).uploadToken(client.mac),extra=new qiniu.form_up.PutExtra();extra.mimeType=mime;const r=await new qiniu.form_up.FormUploader(client.config).put(token,key,bytes,extra);if(r.resp?.statusCode!==200)throw Error('STORAGE_UPLOAD_FAILED')}

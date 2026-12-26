@@ -62,3 +62,16 @@ test('current route reveals only its own ancestors and derives breadcrumbs',()=>
   assert.deepEqual(activeConsoleGroups(groups,'/admin'),[]);
   assert.deepEqual(consoleBreadcrumbs(groups,'/admin/storage'),[{label:'系统设置'},{label:'存储设置'}]);
 });
+
+test('source edition keeps the workbench and resolves every service landing to a real page',async()=>{
+ const overview={permissions:['overview.read','services.read']};
+ assert.deepEqual(filterConsoleItems(platformConsole.links,overview).map(item=>[item.label,item.to]),[['工作台','/admin']]);
+ assert.deepEqual(filterConsoleItems(platformConsole.links,{permissions:['services.read']}),[]);
+ assert.equal(canAccessConsolePath('/admin/updates',overview),false);
+ assert.equal(platformLanding({permissions:['services.read']}),'/admin/environment');
+ for(const permissions of [['services.read','tenants.read'],['services.read'],['overview.read'],[]]){
+   const profile={permissions},path=platformLanding(profile);
+   assert.ok(canAccessConsolePath(path,profile));
+   await readFile(new URL('../app/pages'+(path==='/admin'?'/admin/index':path)+'.vue',import.meta.url));
+ }
+});

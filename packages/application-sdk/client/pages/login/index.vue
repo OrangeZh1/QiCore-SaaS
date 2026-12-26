@@ -10,10 +10,34 @@ import {frameworkAsset} from '@qicore/application-sdk/browser/decoration-framewo
 import {runtimeConfig,clientImageUrl} from '../../lib/runtime-config'
 import {consumerAuthAppearance} from '@qicore/application-sdk/browser/consumer-auth-appearance.mjs'
 type Mode='wechat'|'password'|'sms'|'register'|'reset'
-const runtime=reactive(runtimeConfig()) as any,mode=ref<Mode>(isH5?'password':'wechat'),account=ref(''),phone=ref(''),password=ref(''),confirmation=ref(''),code=ref(''),action=ref(''),sending=ref(false),error=ref(''),notice=ref(''),returnPath=ref('/'),agreed=ref(false),policies=ref<{kind:string;title:string;version:number}[]>(runtime.policies||[])
+const runtime=reactive(runtimeConfig()) as any,mode=ref<Mode>(isH5?'password':'wechat'),account=ref(''),phone=ref(''),password=ref(''),confirmation=ref(''),code=ref(''),action=ref(''),sending=ref(false),error=ref(''),notice=ref(''),returnPath=ref('/'),agreed=ref(false)
 const register=computed(()=>mode.value==='register'),isLogin=computed(()=>['wechat','password','sms'].includes(mode.value)),locked=computed(()=>!!action.value||sending.value),wechat=computed(()=>isH5&&/MicroMessenger/i.test(navigator.userAgent)),asset=(name:string)=>(isH5?'/h5-assets':'')+frameworkAsset(name,true),authAsset=(name:string)=>(isH5?'/h5-assets':'')+'/static/auth/'+name
 const appearance=computed(()=>consumerAuthAppearance(runtime.registration?.appearance)),settingsFailed=ref(false)
-async function loadSettings(force=false){if(runtime.registration&&!force&&!settingsFailed.value)return true;if(action.value)return false;const initial=!runtime.registration;action.value='settings';error.value='';try{const value=await api<any>('/consumer/auth/settings?tenantId='+encodeURIComponent(runtime.tenantId)+'&applicationKey='+encodeURIComponent(runtime.applicationKey));if(!alive)return false;const current=runtimeConfig();if(current.tenantId!==runtime.tenantId||current.applicationKey!==runtime.applicationKey)throw Error('站点已变化，请重新打开登录页面');if(['terms','privacy'].some(kind=>policies.value.find(p=>p.kind===kind)?.version!==value.policies?.find((p:any)=>p.kind===kind)?.version))agreed.value=false;Object.assign(runtime,value);policies.value=value.policies||[];settingsFailed.value=false;if(initial&&isH5)mode.value=runtime.registration?.passwordLoginEnabled?'password':'sms';return true}catch(e){if(alive){error.value=message(e);settingsFailed.value=true}return false}finally{if(alive)action.value=''}}
+const policyLinks=[{kind:'terms',name:'用户协议'},{kind:'privacy',name:'隐私政策'}]
+function validPolicies(value:unknown){
+ return Array.isArray(value)&&value.every(p=>policyLinks.some(link=>link.kind===p?.kind)&&Number.isSafeInteger(p.version)&&p.version>0)&&new Set(value.map(p=>p.kind)).size===value.length
+}
+const policies=ref<{kind:string;title:string;version:number}[]>(validPolicies(runtime.policies)?runtime.policies:[])
+const settingsReady=computed(()=>!!runtime.registration&&validPolicies(runtime.policies)&&!settingsFailed.value)
+const published=computed(()=>policyLinks.filter(link=>policies.value.some(p=>p.kind===link.kind)))
+const unpublished=computed(()=>policyLinks.filter(link=>!published.value.includes(link)))
+const agreementLabel=computed(()=>published.value.map(link=>link.name).join('和'))
+async function loadSettings(force=false){
+ if(settingsReady.value&&!force)return true
+ if(action.value)return false
+ const initial=!runtime.registration;action.value='settings';error.value=''
+ try{
+  const value=await api<any>('/consumer/auth/settings?tenantId='+encodeURIComponent(runtime.tenantId)+'&applicationKey='+encodeURIComponent(runtime.applicationKey))
+  if(!alive)return false
+  if(!currentPage())throw Error('站点已变化，请重新打开登录页面')
+  if(!value?.registration||!validPolicies(value.policies))throw Error('登录设置不完整，请重新加载')
+  if(policyLinks.some(({kind})=>policies.value.find(p=>p.kind===kind)?.version!==value.policies.find((p:any)=>p.kind===kind)?.version))agreed.value=false
+  Object.assign(runtime,value);policies.value=value.policies;settingsFailed.value=false
+  if(initial&&isH5)mode.value=runtime.registration?.passwordLoginEnabled?'password':'sms'
+  return true
+ }catch(e){if(alive){error.value=message(e);settingsFailed.value=true}return false}
+ finally{if(alive)action.value=''}
+}
 let alive=true
 const siteScope=(value:any)=>JSON.stringify([value.apiBase,value.tenantId,value.applicationKey]),loginScope=siteScope(runtime),currentPage=()=>alive&&siteScope(runtimeConfig())===loginScope
 type SendAttempt={id:string;deadline:number;unknown:boolean}
@@ -24,7 +48,12 @@ watch([phone,sendPurpose],()=>{code.value='';error.value='';notice.value=''},{fl
 onBeforeUnmount(()=>{alive=false;clearInterval(timer);sendAttempts.clear();password.value='';confirmation.value='';code.value=''})
 function back(path:string){if(!isH5){try{if(/^%2f/i.test(path))path=decodeURIComponent(path)}catch{return '/pages/home/index'}return /^\/pages\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+(?:\?[^#\s]*)?$/.test(path)&&!path.startsWith('/pages/login/')?path:'/pages/home/index'}if(/^%2f/i.test(path)){try{path=decodeURIComponent(path)}catch{return '/'}}const [pathname,...query]=path.split('?'),target=h5PagePath(pathname||'/');return target!=='/login'&&Object.hasOwn(runtime.titles||{},target)?target+(query.length?'?'+query.join('?'):''):'/'}
 function changeMode(next:Mode|boolean){if(locked.value)return;mode.value=typeof next==='boolean'?(next?'register':'password'):next;password.value='';confirmation.value='';code.value='';error.value='';notice.value=mode.value==='sms'&&!runtime.registration?.smsLoginEnabled?'本站尚未开启手机号验证码登录。':''}
-function consent(){if(!agreed.value)throw Error('请先阅读并同意用户协议和隐私政策');if(policies.value.length<2)throw Error('本站用户协议和隐私政策尚未配置完整，请联系管理员');return policies.value.length?Object.fromEntries(policies.value.map(p=>[p.kind,p.version])):undefined}
+function consent(){
+ if(!settingsReady.value)throw Error('请先重新加载登录设置')
+ if(!policies.value.length)return undefined
+ if(!agreed.value)throw Error('请先阅读并同意'+agreementLabel.value)
+ return Object.fromEntries(policies.value.map(p=>[p.kind,p.version]))
+}
 async function failed(e:any,operation:'auth'|'reset'|'send'='auth'){if(!currentPage())return;error.value=operation==='send'&&['NETWORK_UNKNOWN','SMS_RESULT_UNKNOWN'].includes(e?.code)?'验证码发送结果未确认，请查询原发送状态':e?.code==='NETWORK_UNKNOWN'?(operation==='reset'?'重置结果暂未确认，请先尝试使用新密码登录':'网络暂不可用，请稍后重试'):message(e);if(e?.code==='POLICY_CONSENT_REQUIRED'){agreed.value=false;action.value='';sending.value=false;if(await loadSettings(true))notice.value='协议已更新，请阅读后重新勾选同意'}}
 async function submit(){if(mode.value==='wechat')return nativeLogin();if(locked.value)return;if(!currentPage()){error.value='站点已变化，请重新打开登录页面';return}const operation=mode.value==='reset'?'reset':'auth';error.value='';notice.value='';try{
  if(isLogin.value||register.value)consent();
@@ -64,7 +93,7 @@ async function sendCode(){
 async function official(){if(locked.value)return;notice.value='';if(!runtime.officialLogin){notice.value='本站尚未配置微信登录，请联系管理员';return}if(!wechat.value){notice.value='请在微信中打开本站后使用微信登录';return}try{const accepted=consent();action.value='official';await startOfficialLogin(back(returnPath.value),accepted)}catch(e){await failed(e);action.value=''}}
 async function nativeLogin(){if(isH5||locked.value||!currentPage())return;error.value='';notice.value='';try{const accepted=consent();action.value='wechat';await loginWechat(accepted);if(currentPage())uni.reLaunch({url:back(returnPath.value)})}catch(e){await failed(e)}finally{if(alive)action.value=''}}
 function home(){uni.reLaunch({url:'/pages/home/index'})}
-function toggleAgreement(){if(locked.value)return;agreed.value=!agreed.value;if(policies.value.length<2)notice.value='本站用户协议和隐私政策尚未配置完整，请联系管理员'}
+function toggleAgreement(){if(!locked.value&&published.value.length)agreed.value=!agreed.value}
 function policy(kind:string){if(locked.value||!['terms','privacy'].includes(kind))return;const versions=policies.value.filter(p=>['terms','privacy'].includes(p.kind)&&Number.isSafeInteger(p.version)&&p.version>0).map(p=>p.kind+'Version='+p.version);uni.navigateTo({url:'/pages/policy/index?kind='+kind+(versions.length?'&'+versions.join('&'):'')})}
 onLoad(async options=>{returnPath.value=back(String(options?.returnPath||'/'));if(!await loadSettings())return;if(isH5&&!runtime.registration?.passwordLoginEnabled)mode.value='sms';if(isH5&&options?.ticket){action.value='official';try{const path=await exchangeOfficial(String(options.ticket));if(alive){uni.reLaunch({url:back(path)})}}catch(e){await failed(e)}finally{if(alive)action.value=''}}})
 </script>
@@ -88,7 +117,13 @@ onLoad(async options=>{returnPath.value=back(String(options?.returnPath||'/'));i
   <view v-if="isLogin&&mode!=='wechat'" class="auth-links"><button role="button" :disabled="locked" @click="changeMode('reset')">找回密码</button><button role="button" v-if="runtime.registration?.autoRegister&&runtime.registration?.passwordLoginEnabled" :disabled="locked" @click="changeMode('register')">注册账号</button></view>
   <template v-if="!isH5&&mode==='wechat'&&(runtime.registration?.passwordLoginEnabled||runtime.registration?.smsLoginEnabled)"><view class="auth-other"><view/><text>其他登录方式</text><view/></view><view class="auth-links auth-alternatives"><button v-if="runtime.registration?.passwordLoginEnabled" role="button" :disabled="locked" @click="changeMode('password')">账号密码登录</button><button v-if="runtime.registration?.smsLoginEnabled" role="button" :disabled="locked" @click="changeMode('sms')">手机验证码登录</button></view></template>
   <template v-else-if="isLogin&&mode!=='wechat'"><view class="auth-other"><view/><text>其他登录方式</text><view/></view><button role="button" class="wechat-entry" :loading="action==='official'" :disabled="locked" @click="isH5?official():changeMode('wechat')"><view class="wechat-circle"><image :src="authAsset('wechat.png')" mode="aspectFit"/></view><text>{{isH5?'微信登录':'一键登录'}}</text></button></template>
-  <view v-if="isLogin||register" class="auth-agreement"><button role="checkbox" class="agree-toggle" :aria-checked="agreed" aria-label="同意用户协议和隐私政策" :disabled="locked" @click="toggleAgreement"><view class="agree-check" :class="{checked:agreed}"><text v-if="agreed">✓</text></view></button><view class="agreement-copy"><text>我已阅读并同意</text><button role="button" @click="policy('terms')">《用户协议》</button><text>和</text><button role="button" @click="policy('privacy')">《隐私政策》</button></view></view>
+  <template v-if="(isLogin||register)&&settingsReady&&action!=='settings'">
+   <view v-if="published.length" class="auth-agreement">
+    <button role="checkbox" class="agree-toggle" :aria-checked="agreed" :aria-label="'同意'+agreementLabel" :disabled="locked" @click="toggleAgreement"><view class="agree-check" :class="{checked:agreed}"><text v-if="agreed">✓</text></view></button>
+    <view class="agreement-copy"><text>我已阅读并同意</text><template v-for="(link,index) in published" :key="link.kind"><text v-if="index">和</text><button role="button" @click="policy(link.kind)">《{{link.name}}》</button></template></view>
+   </view>
+   <view v-if="unpublished.length" class="auth-agreement agreement-copy"><button v-for="link in unpublished" :key="link.kind" role="button" @click="policy(link.kind)">《{{link.name}}》</button><text>暂未提供</text></view>
+  </template>
  </view><button role="button" class="auth-home" :disabled="locked" @click="home">暂不登录，先逛逛<image :src="asset('icons/chevron-right.svg')" mode="aspectFit"/></button>
 </view>
 <!-- #ifdef MP-WEIXIN -->

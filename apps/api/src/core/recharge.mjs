@@ -103,7 +103,13 @@ export function rechargePayments(recharge,key,legacy){
  };
  const adapter={...legacy,paymentKind:o=>o._recharge?own.paymentKind(o):legacy.paymentKind?.(o)||'unknown',authorize:(db,s)=>recharge.wallet.authorize(db,s,true),lock:async(db,tenantId,id)=>await db.rechargeOrder.count({where:{id,tenantId,applicationKey:key}})?own.lock(db,tenantId,id):legacy.lock(db,tenantId,id)};
  adapter.refundPreview=async(db,p)=>await db.rechargeOrder.count({where:{id:p.orderId,tenantId:p.tenantId,applicationKey:key,userId:p.userId}})?own.refundPreview(db,p):legacy.refundPreview?.(db,p);
- adapter.orders=(db,s,q)=>legacy.ordersWithRecharge?legacy.ordersWithRecharge(db,s,q,recharge):legacy.orders(db,s,q);
+ adapter.orders=async(db,s,q)=>{
+  if(key!==frameworkKey)return legacy.ordersWithRecharge?legacy.ordersWithRecharge(db,s,q,recharge):legacy.orders(db,s,q);
+  // The system domain has recharge orders only. Historical packages belong to applications.
+  const {category,...filters}=q;
+  if(category==='packages')return{items:[],total:0,page:1,pageSize:q.pageSize};
+  return legacy.orders(db,s,filters);
+ };
  for(const method of ['payable','balancePayable','settle','afterSettlement','cancel','reserveRefund','refunded','removeFromConsumer'])adapter[method]=(db,o,...args)=>(o._recharge?own:legacy)[method]?.(db,o,...args);
  return adapter;
 }

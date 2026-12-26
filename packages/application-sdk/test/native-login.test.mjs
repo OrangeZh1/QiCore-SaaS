@@ -4,16 +4,40 @@ import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {transform} from 'esbuild';
 
-async function fixture(t,registration={passwordLoginEnabled:true,smsLoginEnabled:true,autoRegister:true}){
+async function fixture(t,registration={passwordLoginEnabled:true,smsLoginEnabled:true,autoRegister:true},policies=[{kind:'terms',version:2},{kind:'privacy',version:3}]){
  const require=createRequire(new URL('../../../apps/admin/package.json',import.meta.url)),vue=require('vue'),compiler=require('vue/compiler-sfc'),{descriptor}=compiler.parse(await readFile(new URL('../client/pages/login/index.vue',import.meta.url),'utf8'));
  const {code}=await transform(compiler.compileScript(descriptor,{id:'native-login'}).content,{loader:'ts',format:'cjs'}),module={exports:{}},attempts=[],navigations=[],hooks={};
- const runtime={apiBase:'/api/v1',tenantId:'site',applicationKey:'app',registration,policies:[{kind:'terms',version:2},{kind:'privacy',version:3}]};
+ const runtime={apiBase:'/api/v1',tenantId:'site',applicationKey:'app',registration,policies};
  const pending=(mode,values,consent)=>new Promise((resolve,reject)=>attempts.push({mode,values,consent,resolve,reject}));
  const bridge={isH5:false,message:e=>e.message,loginWechat:consent=>pending('wechat',[],consent),loginPassword:(account,password,register,consent)=>pending(register?'register':'password',[account,password],consent),loginSms:(phone,code,consent)=>pending('sms',[phone,code],consent)};
  new Function('require','module','exports','setInterval','clearInterval','uni',code)(name=>name==='vue'?{...vue,onBeforeUnmount:fn=>hooks.unmount=fn}:name.includes('runtime-config')?{runtimeConfig:()=>runtime}:name==='@dcloudio/uni-app'?{onLoad:fn=>hooks.load=fn}:name.endsWith('/api')?bridge:{},module,module.exports,()=>1,()=>{}, {reLaunch:options=>navigations.push(options.url)});
  const scope=vue.effectScope(),state=scope.run(()=>module.exports.default.setup({},{expose(){}}));t.after(()=>{hooks.unmount();scope.stop()});
- return{state,attempts,navigations,hooks,runtime};
+ return{state,attempts,navigations,hooks,runtime,bridge};
 }
+test('no published policies require no fabricated agreement and a single policy requires explicit consent',async t=>{
+ for(const docs of [[],[{kind:'terms',version:2}],[{kind:'privacy',version:3}]]){
+  const f=await fixture(t,undefined,docs),s=f.state;await f.hooks.load({});
+  assert.deepEqual(s.published.value.map(item=>item.kind),docs.map(doc=>doc.kind));assert.equal(s.unpublished.value.length,2-docs.length);
+  assert.equal(s.agreed.value,false);
+  if(docs.length){await s.nativeLogin();assert.equal(f.attempts.length,0);assert.match(s.error.value,docs[0].kind==='privacy'?/同意隐私政策/:/同意用户协议/)}
+  s.toggleAgreement();assert.equal(s.agreed.value,!!docs.length);
+  const login=s.nativeLogin(),attempt=f.attempts.shift();
+  assert.deepEqual(attempt.consent,docs.length?{[docs[0].kind]:docs[0].version}:undefined);attempt.resolve();await login;
+ }
+});
+test('a new policy resets agreement and invalid settings cannot be treated as an empty policy list',async t=>{
+ const f=await fixture(t,undefined,[{kind:'terms',version:1}]),s=f.state;
+ s.toggleAgreement();const login=s.nativeLogin(),attempt=f.attempts.shift();
+ let finish;f.bridge.api=()=>new Promise(resolve=>finish=resolve);
+ attempt.reject(Object.assign(Error('changed'),{code:'POLICY_CONSENT_REQUIRED'}));await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(s.agreed.value,false);assert.equal(s.action.value,'settings');assert.equal(s.sending.value,false);
+ finish({registration:f.runtime.registration,policies:[{kind:'terms',version:2},{kind:'privacy',version:1}]});await login;
+ assert.equal(s.action.value,'');assert.equal(s.agreed.value,false);await s.nativeLogin();assert.equal(f.attempts.length,0);
+ s.toggleAgreement();assert.deepEqual(s.consent(),{terms:2,privacy:1});
+ f.bridge.api=async()=>({registration:f.runtime.registration,policies:[{kind:'terms',version:0}]});
+ assert.equal(await s.loadSettings(true),false);assert.equal(s.settingsFailed.value,true);assert.equal(s.action.value,'');
+ await s.nativeLogin();assert.equal(f.attempts.length,0);assert.match(s.error.value,/登录设置/);
+});
 test('native login requires agreement, owns its loading state and returns to the source page',async t=>{
  const f=await fixture(t),s=f.state;await f.hooks.load({returnPath:encodeURIComponent('/pages/profile/index')});
  await s.nativeLogin();assert.equal(f.attempts.length,0);assert.match(s.error.value,/同意/);

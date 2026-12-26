@@ -1,6 +1,7 @@
 import {existsSync,mkdirSync,readdirSync,renameSync,rmSync,statSync,chmodSync} from 'node:fs';
 import {join} from 'node:path';
 import {PrismaClient} from '@prisma/client';
+import {pendingPaymentWork} from '../payments/pending-work.mjs';
 import {z} from 'zod';
 import {LicenseClient} from '../license/client.js';
 import {StateStore} from '../license/store.js';
@@ -41,16 +42,14 @@ export async function applicationImpact(state:NativeState,packageKey:string){
  const scope=scopeKey==='*'?{}:{applicationKey:scopeKey};
  const db=new PrismaClient({datasources:{db:{url:state.config.migrationUrl}}});
  try{
-  const [tenants,payments,refunds,notices]=await Promise.all([
+  const [tenants,pending]=await Promise.all([
    db.tenantApplication.count({where:{...scope,activeSlot:1}}),
-   db.paymentRecord.count({where:{...scope,OR:[{state:{notIn:['PAID','PARTIAL_REFUND','REFUNDED','CLOSED']}},{leaseUntil:{not:null}}]}}),
-   db.paymentRefund.count({where:{payment:scope,state:{notIn:['SUCCESS','CLOSED','REJECTED']}}}),
-   db.$queryRaw<{total:bigint}[]>`SELECT COUNT(*) AS total FROM PaymentNotice n INNER JOIN PaymentRecord p ON p.id=n.paymentId WHERE (${scopeKey}='*' OR p.applicationKey=${scopeKey}) AND n.state<>'DONE'`,
+   pendingPaymentWork(db,scopeKey),
   ]);
   let jobs=0;for(const task of pendingTasks){
    const rows=await db.$queryRawUnsafe<{total:bigint}[]>(`SELECT COUNT(*) AS total FROM \`${task.table}\` WHERE \`${task.statusColumn}\` IN (${task.pendingStates.map(()=>'?').join(',')})${task.applicationKeyColumn&&scopeKey!=='*'?` AND \`${task.applicationKeyColumn}\`=?`:''}`,...task.pendingStates,...(task.applicationKeyColumn&&scopeKey!=='*'?[scopeKey]:[]));jobs+=Number(rows[0]?.total??0);
   }
-  return {tenants,pending:payments+refunds+Number(notices[0].total)+jobs,descriptor};
+  return {tenants,pending:pending+jobs,descriptor};
  }finally{await db.$disconnect()}
 }
 
