@@ -7,7 +7,7 @@ export class StorageSecrets {
   constructor(root){this.root=resolve(root);this.securedFile=null;this.keyFileSeen=false}
   async assertExistingKey(db){
     // Every credential owner shares this master key. Never regenerate it while any ciphertext exists.
-    for(const [model,field] of [['storageRevision','secretsCipher'],['tenantImageAiSetting','keyCipher'],['tenantPaymentRevision','secretsCipher'],['tenantSmsSetting','secretsCipher'],['officialAccountTask','recipientCipher'],['tenantOfficialAccountSetting','keyCipher'],['tenantMiniProgramSetting','keyCipher'],['tenantMiniProgramSetting','uploadKeyCipher'],['consumerExternalIdentity',null],['session','wechatSessionCipher'],['paymentRecord',null],['paymentNotice',null]]){
+    for(const [model,field] of [['storageRevision','secretsCipher'],['tenantImageAiSetting','keyCipher'],['tenantPaymentRevision','secretsCipher'],['tenantSmsSetting','secretsCipher'],['tenantEmailSetting','secretsCipher'],['officialAccountTask','recipientCipher'],['tenantOfficialAccountSetting','keyCipher'],['tenantMiniProgramSetting','keyCipher'],['tenantMiniProgramSetting','uploadKeyCipher'],['consumerExternalIdentity',null],['session','wechatSessionCipher'],['paymentRecord',null],['paymentNotice',null]]){
       if(model==='tenantImageAiSetting'&&!db[model])continue; // Optional legacy application owner; empty hosts have no such model.
       if(await db[model].count({where:field?{[field]:{not:null}}:{}})){this.key(false);return}
     }

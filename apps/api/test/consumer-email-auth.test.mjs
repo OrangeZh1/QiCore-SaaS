@@ -102,6 +102,9 @@ test('editable profile email is not proof, and only the scoped encrypted identit
  assert.equal(row.provider,'email');assert.equal(row.appId,'email');
  assert.equal(row.userId,f.s.userId);assert.match(row.subjectHash,/^[0-9a-f]{64}$/);
  assert.deepEqual(f.audits.map(a=>a.action),['consumer.email.send','consumer.email.bind']);
+ assert.equal(f.audits[0].details.recipientMasked,'r***@e***.test');
+ assert.equal(f.audits[0].details.status,'ACCEPTED');
+ assert.equal(f.audits[1].details.recipientMasked,undefined);
  const stored=JSON.stringify([row,f.audits,[...f.redis.records]]);
  for(const value of [address,f.s.token,ip,'"'+f.outbox[0].code+'"'])assert.ok(!stored.includes(value));
  assert.deepEqual(await f.auth.binding(f.login('other')),{email:null,enabled:true});
@@ -109,6 +112,28 @@ test('editable profile email is not proof, and only the scoped encrypted identit
  assert.deepEqual(await f.auth.binding(f.s),{email:address,enabled:false});
  row.identityCipher='broken';
  await assert.rejects(f.auth.binding(f.s),{code:'EMAIL_AUTH_UNAVAILABLE',status:503});
+});
+
+test('each request resolves its own site transport and never falls back to a previous sender',async()=>{
+ const f=fixture(),other=f.login('reader','tenant-b'),otherApp=f.login('reader','tenant-a','app-b');
+ let enabled=true;
+ f.auth.transport={
+  configured:true,async send(){assert.fail('server-wide transport must not be used')},
+  async transportFor(s){
+   return s.tenantId===f.s.tenantId&&s.applicationKey===f.s.applicationKey&&enabled?f.transport:{configured:false};
+  }
+ };
+ assert.deepEqual(await f.auth.binding(f.s),{email:null,enabled:true});
+ await f.send();
+ for(const session of [other,otherApp]){
+  assert.deepEqual(await f.auth.binding(session),{email:null,enabled:false});
+  await assert.rejects(f.send(address,session),{code:'EMAIL_AUTH_NOT_READY',status:503});
+ }
+ enabled=false;
+ await assert.rejects(f.bind(),{code:'EMAIL_AUTH_NOT_READY',status:503});
+ enabled=true;await f.bind();enabled=false;
+ assert.deepEqual(await f.auth.binding(f.s),{email:address,enabled:false});
+ assert.equal(f.outbox.length,1);
 });
 
 test('a password is required on first binding and replacement, changes are rechecked under lock',async()=>{
@@ -156,6 +181,7 @@ test('expiry, failed-attempt limit and both user and recipient cooldowns survive
  const f=fixture(),requestId=randomUUID();
  await f.send(address,f.s,requestId);assert.deepEqual(await f.send(address,f.s,requestId),receipt);
  assert.equal(f.outbox.length,1);
+ assert.equal(f.audits.length,1,'a replay must not create another delivery record');
  await assert.rejects(f.send(nextAddress,f.s,requestId),{code:'EMAIL_REQUEST_CONFLICT'});
  await assert.rejects(f.send(address,f.login(),requestId),{code:'EMAIL_REQUEST_CONFLICT'});
  await assert.rejects(f.send(nextAddress),{code:'EMAIL_RATE_LIMITED',status:429});
@@ -166,6 +192,27 @@ test('expiry, failed-attempt limit and both user and recipient cooldowns survive
  f.redis.advance(599);await assert.rejects(f.bind(f.s,{code:'000000'}),invalid);
  f.redis.advance(1);await assert.rejects(f.bind(),invalid);
  assert.equal(f.identities.length,0);
+});
+
+test('email audit masks short addresses and distinguishes definitive rejection from an uncertain send',async()=>{
+ for(const [reason,status] of [
+  [Error('EMAIL_SEND_REJECTED'),'FAILED'],
+  [Object.assign(Error('SMTP rejection'),{responseCode:550}),'FAILED'],
+  [Error('timeout'),'UNKNOWN']
+ ]){
+  const f=fixture(),requestId=randomUUID(),target='a@b.test';
+  f.transport.send=async message=>{f.outbox.push(message);throw reason};
+  await assert.rejects(f.send(target,f.s,requestId),{code:'EMAIL_SEND_FAILED'});
+  await assert.rejects(f.send(target,f.s,requestId),{code:'EMAIL_RESULT_UNKNOWN'});
+  assert.equal(f.audits.length,1);assert.equal(f.outbox.length,1);
+  const [audit]=f.audits;
+  assert.equal(audit.action,'consumer.email.send');assert.equal(audit.scope,'tenant');
+  assert.equal(audit.tenantId,f.s.tenantId);assert.equal(audit.applicationKey,f.s.applicationKey);
+  assert.equal(audit.details.recipientMasked,'***@***.test');
+  assert.equal(audit.details.status,status);assert.equal(audit.details.accepted,false);
+  const text=JSON.stringify(audit);
+  for(const sensitive of [reason.message,target,'"'+f.outbox[0].code+'"'])assert.ok(!text.includes(sensitive));
+ }
 });
 
 test('changing session, account or recipient cannot exceed per-user, address and IP quotas',async()=>{

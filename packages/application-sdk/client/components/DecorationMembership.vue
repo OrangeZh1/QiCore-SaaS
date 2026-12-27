@@ -3,7 +3,7 @@ export default {options:{styleIsolation:'shared'}}
 </script>
 <script setup lang="ts">
 import DecorationAction from './DecorationAction.vue'
-import {computed} from 'vue'
+import {computed,inject} from 'vue'
 import {decorationOptions} from '@qicore/application-sdk/browser/decoration-options.mjs'
 import type {DecorationBlock,DecorationMember,DecorationLink} from '@qicore/application-sdk/browser/decoration-types'
 import {decorationIconUrl} from '@qicore/application-sdk/browser/decoration-framework.mjs'
@@ -11,7 +11,8 @@ import {memberCardContent,memberCardStyle,accountAssetItems,accountAssetStyle,de
 import ClientChevron from './ClientChevron.vue'
 const props=defineProps<{merged?:boolean;block:DecorationBlock;member?:DecorationMember|null;editable?:boolean;primary:string;images:Record<string,string>}>()
 const emit=defineEmits<{navigate:[target:DecorationLink]}>()
-const card=computed(()=>memberCardContent(props.block,props.member)),assets=computed(()=>accountAssetItems(props.member,props.block))
+const builtInRecharge=inject('qicore-built-in-recharge',computed(()=>true))
+const card=computed(()=>memberCardContent(props.block,props.member)),assets=computed(()=>accountAssetItems(props.member,props.block,builtInRecharge.value))
 const assetOptions=computed(()=>decorationOptions(props.block)),assetStyle=computed(()=>decorationUnitStyle(accountAssetStyle(props.block,props.primary),true))
 const style=computed(()=>decorationUnitStyle(memberCardStyle(props.block,props.primary),true))
 const icon=computed(()=>props.block.imageId?props.images[props.block.imageId]:!props.block.icon&&props.block.builtin?props.images[props.block.builtin]:(import.meta.env.UNI_PLATFORM==='h5'?'/h5-assets':'')+decorationIconUrl(props.block.icon||'crown',true).replace('.svg','-blue.svg'))

@@ -72,7 +72,7 @@ export class TenantDecoration {
   const row=key?await this.db.tenantDecoration.findUnique({where:where(tenantId,key)}):null;
   const current=await this.context(this.db,s,tenantId,key),state=key?currentDecorationState(row,application(key).decoration.defaults()):null;
   const content=key?await applicationDecorationContent(this.db,{tenantId,applicationKey:key}):{components:[]};
-  return {assets:content.assets,components:content.components,applicationKey:key||null,applications:ctx.sources,targets:key?registeredRoutes(key):[],defaults:key?application(key).decoration.defaults():null,systemTemplates:key?systemDecorationTemplates(application(key).decoration.defaults()):[],groups:row?.groups||[],canWrite:current.permissions.includes('settings.write'),version:row?.version||0,current:state?.current||null,currentSaved:state?.saved||false,schemes:state?[state.current]:[],templates:state?.templates||[],activeId:row?.activeId||null,publishedAt:row?.publishedAt||null,published:row?.published||null};
+  return {...content.clientAccess,assets:content.assets,components:content.components,applicationKey:key||null,applications:ctx.sources,targets:key?registeredRoutes(key):[],defaults:key?application(key).decoration.defaults():null,systemTemplates:key?systemDecorationTemplates(application(key).decoration.defaults()):[],groups:row?.groups||[],canWrite:current.permissions.includes('settings.write'),version:row?.version||0,current:state?.current||null,currentSaved:state?.saved||false,schemes:state?[state.current]:[],templates:state?.templates||[],activeId:row?.activeId||null,publishedAt:row?.publishedAt||null,published:row?.published||null};
  }
  async routes(s,tenantId,input={}){const q=parse(z.object({applicationKey:z.string().max(64).optional()}).strict(),input),ctx=await this.context(this.db,s,tenantId,q.applicationKey);return {applicationKey:ctx.selected?.key||null,applications:ctx.sources,items:ctx.selected?registeredRoutes(ctx.selected.key):[]}}
  async images(db,tenantId,key,scheme){const ids=decorationImageIds(scheme);if(ids.length&&await db.tenantMaterial.count({where:{id:{in:ids},tenantId,scopeKey:key,kind:'image',status:'ready',deletedAt:null}})!==ids.length)fail('DECORATION_IMAGE_INVALID','图片已删除或不属于当前站点应用素材库')}
@@ -120,7 +120,7 @@ export class TenantDecoration {
   const row=await this.db.tenantDecoration.findUnique({where:where(identity.tenantId,identity.applicationKey)}),content=await applicationDecorationContent(this.db,identity),customerService=await readCustomerService(this.db,identity.tenantId,identity.applicationKey),settings=await readConsumerSettings(this.db,identity.tenantId,identity.applicationKey);
   const scheme=row?.published||adapter.defaults(),ids=decorationImageIds(scheme),imageUrls=ids.length?await this.storage.imageUrls(identity.tenantId,identity.applicationKey,ids):{};
   await this.apps.available(identity.tenantId,identity.applicationKey);
-  return{defaultAvatar:settings.config.users.defaultAvatar,imageUrls,customerService,scheme,assets:content.assets,components:content.components,applicationData:content.applicationData,targets:[...adapter.targets,...content.targets],configured:!!row?.published,profile:null,member:null,version:row?.publishedAt?.toISOString()||'default'};
+  return{defaultAvatar:settings.config.users.defaultAvatar,imageUrls,customerService,scheme,...content.clientAccess,assets:content.assets,components:content.components,applicationData:content.applicationData,targets:[...adapter.targets,...content.targets],configured:!!row?.published,profile:null,member:null,version:row?.publishedAt?.toISOString()||'default'};
  }
  async publicImage(input,id){
   const view=await this.publicView(input);if(!decorationImageIds(view.scheme).includes(id))fail('NOT_FOUND','图片不存在',404);
@@ -143,7 +143,7 @@ export class TenantDecoration {
   const content=await applicationDecorationContent(this.db,s),customerService=await readCustomerService(this.db,s.tenantId,s.applicationKey),settings=await readConsumerSettings(this.db,s.tenantId,s.applicationKey);
   await this.apps.available(s.tenantId,s.applicationKey);
   const ids=decorationImageIds(scheme);
-  return {defaultAvatar:settings.config.users.defaultAvatar,imageUrls:ids.length?await this.storage.imageUrls(s.tenantId,s.applicationKey,ids):{},scheme,member,profile,customerService,assets:content.assets,components:content.components,targets:[...adapter.targets,...content.targets],configured:!!row?.published,version:row?.publishedAt?.toISOString()||'default'};
+  return {defaultAvatar:settings.config.users.defaultAvatar,imageUrls:ids.length?await this.storage.imageUrls(s.tenantId,s.applicationKey,ids):{},scheme,member,profile,customerService,...content.clientAccess,assets:content.assets,components:content.components,targets:[...adapter.targets,...content.targets],configured:!!row?.published,version:row?.publishedAt?.toISOString()||'default'};
  }
  async image(s,id){
   const {scheme}=await this.published(s);if(!decorationImageIds(scheme).includes(id))fail('NOT_FOUND','图片不可访问',404);

@@ -16,6 +16,8 @@ test('guest and signed-in asset entries open their own pages before authenticati
  for(const member of [null,undefined,{accountAssets:{points:12,balanceCents:3400}}]){
   for(const item of components.accountAssetItems(member,decorationBlock('assets','assets')))module.exports.navigateDecoration(item.target,'profile');
   assert.deepEqual(navigations.splice(0),['/pages/member/index','/pages/recharge/index']);
+  for(const item of components.accountAssetItems(member,decorationBlock('assets','assets'),false))module.exports.navigateDecoration(item.target,'profile');
+  assert.deepEqual(navigations.splice(0),['/pages/member/index?tab=records','/pages/recharge/index?tab=records']);
  }
 });
 
@@ -25,7 +27,8 @@ test('editor and client pages render one joined card and restore two independent
  async function compile(file,children={}){
   let source=(await readFile(new URL(file,import.meta.url),'utf8')).replace(/<!-- #ifndef H5 -->[\s\S]*?<!-- #endif -->/g,'');
   if(!source.includes("from 'vue'"))source=source.replace('<script setup lang="ts">',"<script setup lang=\"ts\">\nimport {computed} from 'vue'\n");
-  const {descriptor}=compiler.parse(source),script=compiler.compileScript(descriptor,{id:'merged-assets',inlineTemplate:true,templateOptions:{compilerOptions:{isCustomElement:tag=>['view','text','image'].includes(tag)}}});
+  const compilerOptions={isCustomElement:tag=>['view','text','image','scroll-view'].includes(tag)};
+  const {descriptor}=compiler.parse(source,{templateParseOptions:compilerOptions}),script=compiler.compileScript(descriptor,{id:'merged-assets',inlineTemplate:true,templateOptions:{compilerOptions}});
   const {code}=await transform(script.content,{loader:'ts',format:'cjs',define:{'import.meta.env.UNI_PLATFORM':'"h5"'}}),module={exports:{}};
   new Function('require','module','exports',code)(name=>name==='vue'?vue:children[name]|| (name.includes('decoration-components')?components:name.includes('decoration-contract')?contract:name.includes('decoration-options')?options:name.includes('decoration-framework')?framework:name.includes('customer-service')?customer:empty),module,module.exports);return module.exports;
  }
@@ -38,6 +41,13 @@ test('editor and client pages render one joined card and restore two independent
   const props={scheme,page:'profile',member:{accountAssets:{points:1234,balanceCents:12345}},images:{},imageUrl:value=>value},render=()=>{const app=vue.createSSRApp(parent.default,props);app.component('UIcon',empty);return ssr.renderToString(app)};
   assets.options.assetMergeMembership=true;let html=await render();assert.equal((html.match(/class="(?:preview|diy)-block-outer\b/g)||[]).length,1);assert.equal((html.match(/class="joined-member\b/g)||[]).length,1);assert.equal((html.match(/class="account-assets\b/g)||[]).length,1);assert.match(html,/查看权益/);assert.match(html,/积分充值/);assert.match(html,/余额充值/);assert.match(html,/123\.45/);
   assert.equal((html.match(/class="asset-recharge-arrow(?: [^"]*)?"/g)||[]).length,2);
+  props.rechargeDisabled=true;
+  for(const merged of [true,false]){
+   assets.options.assetMergeMembership=merged;
+   const records=await render();
+   assert.match(records,/积分明细/);assert.match(records,/余额明细/);assert.match(records,/123\.45/);assert.doesNotMatch(records,/积分充值|余额充值/);
+  }
+  delete props.rechargeDisabled;
   assets.options.assetMergeMembership=false;html=await render();assert.equal((html.match(/class="(?:preview|diy)-block-outer\b/g)||[]).length,2);assert.doesNotMatch(html,/class="joined-member\b/);assert.equal((html.match(/class="asset-recharge-arrow(?: [^"]*)?"/g)||[]).length,2);
   assets.options.assetMergeMembership=true;membership.enabled=false;html=await render();assert.doesNotMatch(html,/查看权益/);assert.match(html,/积分充值/);
  }

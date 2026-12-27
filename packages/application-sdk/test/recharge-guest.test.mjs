@@ -114,6 +114,45 @@ async function compile(file,resolve){
  new Function('require','module','exports',code)(name=>name==='vue'?vue:resolve(name),module,module.exports);return module.exports;
 }
 
+test('关闭内置充值后积分与余额只显示明细和历史订单，旧请求仅查单不重放',async()=>{
+ const disabled={version:0,builtInRecharge:false,points:[],balance:{tiers:[],customEnabled:false,minCents:1,maxCents:0}};
+ for(const asset of ['points','balance']){
+  const input=asset==='points'?{kind:'points_recharge',version:1,packageId:'one'}:{kind:'balance_custom',version:1,amountCents:1000};
+  const f=fixture(asset),key='zjz-recharge:tenant:app:user:'+asset;
+  f.token('user');f.storage.set(key,{input:{...input,requestKey:'pending'}});
+  const load=f.state.load();await tick();assert.match(f.calls[0].path,/by-request\/pending$/);
+  f.calls[0].resolve(null);f.calls[1].resolve({points:{amount:42},balance:{amount:1234}});f.calls[2].resolve(disabled);await load;
+  assert.equal(f.state.builtInRecharge.value,false);assert.equal(f.state.wallet.value.points.amount,42);
+  await f.state.submit(input);assert.equal(f.calls.length,3);
+  const lookup=f.state.submit();f.calls[3].resolve(null);await lookup;
+  assert.equal(f.calls.length,4);assert.ok(f.calls.every(request=>request.method==='GET'));assert.ok(f.storage.has(key));
+  const found=f.state.submit();f.calls[4].resolve({id:'historic'});await tick();f.calls[5].resolve({id:'historic',status:'pending'});await found;
+  assert.match(f.opened[0],/orderId=historic/);assert.ok(f.calls.every(request=>request.method==='GET'));
+  const page=await compile('../client/pages/'+(asset==='points'?'member':'recharge')+'/index.vue',name=>{
+   if(name.endsWith('ClientAssetRecords.vue'))return {props:['kind'],render(){return vue.h('span',this.kind+'-records')}};
+   if(name.endsWith('ClientAssetTabs.vue'))return {render:()=>vue.h('span','充值选项')};
+   if(name.endsWith('.vue'))return {render:()=>null};
+   if(name==='@dcloudio/uni-app')return {onLoad(){}};
+   if(name.endsWith('/use-recharge'))return {useRecharge:()=>f.state};
+   if(name.includes('decoration-framework'))return framework;
+   return {isH5:true,money:n=>(n/100).toFixed(2),consumerLogin(){}};
+  });
+  const html=await require('vue/server-renderer').renderToString(vue.createSSRApp(page.default));
+  assert.ok(html.includes(asset+'-records'));assert.match(html,/订单记录/);assert.doesNotMatch(html,/充值选项|充值金额|暂无积分套餐|确认充值|继续原订单/);
+ }
+ const guest=fixture('points'),load=guest.state.load();await tick();guest.calls[0].resolve(disabled);await load;
+ await guest.state.submit({kind:'points_recharge',packageId:'one',version:1});assert.equal(guest.logins(),0);assert.equal(guest.calls.length,1);
+});
+
+test('充值能力在提交前关闭时保留钱包和会话，拒绝后不再次建单',async()=>{
+ const f=fixture('points');f.token('user');
+ const load=f.state.load();await tick();f.calls[0].resolve({points:{amount:8},balance:{amount:0}});f.calls[1].resolve(offers);await load;
+ const input={kind:'points_recharge',version:1,packageId:'one'},save=f.state.submit(input);
+ f.calls[2].reject(Object.assign(Error('已关闭'),{status:403,code:'BUILT_IN_RECHARGE_DISABLED'}));await save;
+ assert.equal(f.state.wallet.value.points.amount,8);assert.equal(f.state.guest.value,false);assert.equal(f.state.builtInRecharge.value,false);
+ await f.state.submit(input);assert.equal(f.calls.length,3);
+});
+
 test('points page renders public pricing, gifts, login purchase and an honest empty state',async()=>{
  const f=fixture('points'),loading=f.state.load();await tick();f.calls[0].resolve(offers);await loading;
  const pageState=await compile('../client/components/ClientPageState.vue',name=>name.includes('decoration-framework')?framework:{isH5:true});

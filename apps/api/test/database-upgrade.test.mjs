@@ -9,7 +9,7 @@ import {createHash} from 'node:crypto';
 import {isolatedDatabase} from './fixtures/isolated-database.mjs';
 import {Wallet} from '../src/core/wallet.mjs';
 
-test('deployed database lineage upgrades to 007 while retained old wallet code still reads and writes', {skip:!process.env.TEST_DATABASE_URL,timeout:120000},async t=>{
+test('deployed database lineage upgrades to 008 while retained old wallet code still reads and writes', {skip:!process.env.TEST_DATABASE_URL,timeout:120000},async t=>{
  const {db,url,prisma}=await isolatedDatabase(t,{migrate:false}),root=await mkdtemp(join(tmpdir(),'qicore-upgrade-review-')),api=fileURLToPath(new URL('../',import.meta.url)),repo=process.env.TEST_SOURCE_REPO||resolve(api,'../..');
  const oldApi=join(root,'apps/api'),link=join(oldApi,'node_modules');t.after(async()=>{assert.equal(dirname(resolve(root)),resolve(tmpdir()));await rm(link,{recursive:true,force:true});await rm(root,{recursive:true,force:true})});
  const baseline=JSON.parse(await readFile(new URL('../../../config/release-baselines/qicore-0.1.3.json',import.meta.url),'utf8')),ref=baseline.baselineSourceRef;
@@ -34,11 +34,12 @@ test('deployed database lineage upgrades to 007 while retained old wallet code s
  const input=(key,amount,kind='gift',reference=key)=>({requestKey:key,kind,reference,amount,reason:'upgrade review',actor:'system'});
  await db.$executeRawUnsafe('CREATE TABLE ReviewUpgradeApp (id INT PRIMARY KEY, marker VARCHAR(64)) ENGINE=InnoDB');
  await oldWallet.apps.transaction(async tx=>{await tx.$executeRawUnsafe("INSERT INTO ReviewUpgradeApp VALUES(1,'retained')");await oldWallet.credit(tx,scope,'balance',input('old-before',1000))});
- prisma(['migrate','deploy']);const after=await history();assert.equal(after.length,7);assert.deepEqual(after.slice(0,6),before);assert.equal(after[6].migration_name,'007_query_indexes');
+ prisma(['migrate','deploy']);const after=await history();assert.equal(after.length,8);assert.deepEqual(after.slice(0,6),before);assert.equal(after[6].migration_name,'007_query_indexes');assert.equal(after[7].migration_name,'008_tenant_email');
+ assert.equal(await db.tenantEmailSetting.count(),0);
  await oldWallet.apps.transaction(tx=>oldWallet.credit(tx,scope,'balance',input('old-after',250)));
  const debit=await oldWallet.apps.transaction(tx=>oldWallet.debit(tx,scope,'balance',input('old-spend',100,'spend'))),current=new Wallet(db);await current.apps.transaction(tx=>current.restore(tx,scope,'balance',input('new-return',50,'return',debit.id),debit.id));
  await assert.rejects(oldWallet.apps.transaction(async tx=>{await tx.$executeRawUnsafe("UPDATE ReviewUpgradeApp SET marker='must-rollback' WHERE id=1");await oldWallet.credit(tx,scope,'balance',input('rollback',10));throw Error('ROLLBACK_PROOF')}),/ROLLBACK_PROOF/);
  assert.equal((await db.$queryRawUnsafe('SELECT marker FROM ReviewUpgradeApp'))[0].marker,'retained');assert.equal((await oldWallet.summary(db,scope)).balance.amount,1200);assert.equal((await current.summary(db,scope)).balance.amount,1200);
  prisma(['migrate','deploy']);assert.deepEqual(await history(),after);
- t.diagnostic('reliability upgrade '+JSON.stringify({baselineSourceRef:ref,baselineVersion:baseline.version,beforeMigrations:6,afterMigrations:7,historyUnchanged:true,oldCodeWritesAfterUpgrade:true,sharedTransactionRollback:true,balance:1200,frameworkCodeRollbackDoesNotRestoreDatabase:true}));
+ t.diagnostic('reliability upgrade '+JSON.stringify({baselineSourceRef:ref,baselineVersion:baseline.version,beforeMigrations:6,afterMigrations:8,historyUnchanged:true,oldCodeWritesAfterUpgrade:true,sharedTransactionRollback:true,balance:1200,frameworkCodeRollbackDoesNotRestoreDatabase:true}));
 });

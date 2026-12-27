@@ -9,7 +9,7 @@ type Method={provider:string;enabled:boolean;label:string;implemented:boolean;co
 type Client={key:string;label:string;icon:string;methods:Method[]}
 type Rules=Record<string,{provider:string;enabled:boolean}[]>
 type View={applicationKey:string;canWrite:boolean;version:number;config:Rules;clients:Client[];updatedAt:string|null}
-const auth=useApi('tenant'),tenantId=useTenantContext().tenantId.value,endpoint='/admin/tenants/'+encodeURIComponent(tenantId)+'/payment-methods',toast=useToast()
+const auth=useApi('tenant'),context=useTenantContext(),tenantId=context.tenantId.value,endpoint='/admin/tenants/'+encodeURIComponent(tenantId)+'/payment-methods',toast=useToast()
 const initial=await useAsyncData<View>('payment-methods:'+auth.session.value?.id+':'+tenantId,(_,{signal})=>auth.api<View>(endpoint,'GET',undefined,{signal}))
 const data=ref<View|null>(initial.data.value||null),form=ref<Rules>(unifyWechat(initial.data.value?.config||{})),baseline=ref(JSON.stringify(form.value)),error=ref(initial.error.value?.message||''),busy=ref(''),saving=ref(false),dirty=computed(()=>JSON.stringify(form.value)!==baseline.value),discard=useDiscardChanges(()=>saving.value),lifetime=new AbortController();let controller:AbortController|undefined,sequence=0,disposed=false
 const needsSync=computed(()=>!!data.value&&JSON.stringify(unifyWechat(data.value.config))!==JSON.stringify(data.value.config))
@@ -45,7 +45,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;controller?.abort();lifetime.abort
     <UButton v-if="info(client.key,method.provider).configPath" :to="info(client.key,method.provider).configPath!" variant="link" class="justify-start px-0 md:justify-end" :disabled="saving">配置</UButton><span v-else class="text-xs text-muted md:text-right">无需商户配置</span>
    </article>
   </section>
-  <div class="border-t border-default pt-5"><div class="mb-4 flex flex-wrap justify-between gap-2 text-xs text-muted"><span>微信支付统一允许状态，实际通道由服务端按商品类型判断。余额充值不提供余额支付。</span><span>{{data.updatedAt?'更新于 '+dateTime(data.updatedAt):'当前沿用已有支持范围，保存后按本页设置生效。'}}</span></div><ConsoleFormActions><UButton color="neutral" variant="outline" :disabled="saving||!dirty" @click="cancel">取消修改</UButton><UButton type="submit" :loading="saving" :disabled="locked||!dirty&&!needsSync">保存设置</UButton></ConsoleFormActions></div>
+  <div class="border-t border-default pt-5"><div class="mb-4 flex flex-wrap justify-between gap-2 text-xs text-muted"><span>微信支付统一允许状态，实际通道由服务端按商品类型判断。<template v-if="context.current.value?.site.clientAccess?.builtInRecharge!==false">余额充值不提供余额支付。</template></span><span>{{data.updatedAt?'更新于 '+dateTime(data.updatedAt):'当前沿用已有支持范围，保存后按本页设置生效。'}}</span></div><ConsoleFormActions><UButton color="neutral" variant="outline" :disabled="saving||!dirty" @click="cancel">取消修改</UButton><UButton type="submit" :loading="saving" :disabled="locked||!dirty&&!needsSync">保存设置</UButton></ConsoleFormActions></div>
  </form>
  <ConsoleDiscardChangesDialog :controller="discard"/>
 </div></AdminConsole></template>

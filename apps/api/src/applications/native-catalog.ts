@@ -15,7 +15,7 @@ export {readApplicationDescriptor} from './native-descriptor-file.js';
 
 const key=z.string().regex(/^[a-z][a-z0-9_]{1,63}$/);
 const componentSchema=z.object({version:z.string().regex(/^\d+\.\d+\.\d+$/),manifestSha256:z.string().regex(/^[a-f0-9]{64}$/),path:z.string().refine(isAbsolute),type:z.enum(['framework','app','plugin']),parentApp:key.nullable().optional(),entrypoint:nativePathSchema}).strict();
-const definitionSchema=z.object({key:applicationKey,name:z.string().min(1).max(100),licensePackageKey:key,permissions:z.array(z.string().regex(/^[a-z][a-zA-Z0-9]*(?:\.[a-zA-Z][a-zA-Z0-9]*)+$/)).max(200),legacyGrants:z.literal(false).optional()}).passthrough();
+const definitionSchema=z.object({key:applicationKey,name:z.string().min(1).max(100),licensePackageKey:key,permissions:z.array(z.string().regex(/^[a-z][a-zA-Z0-9]*(?:\.[a-zA-Z][a-zA-Z0-9]*)+$/)).max(200),legacyGrants:z.literal(false).optional(),builtInRecharge:z.boolean().optional()}).passthrough();
 export type NativeComponents=Record<string,z.infer<typeof componentSchema>>;
 export type NativeApplication={definition:any;createRuntime:(resources:any)=>any;database?:any;component:z.infer<typeof componentSchema>;descriptor?:any;plugins?:any[]};
 

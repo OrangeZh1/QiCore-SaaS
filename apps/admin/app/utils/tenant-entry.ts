@@ -1,6 +1,6 @@
 import type {ApplicationConsoleRoute} from './application-navigation'
 type ClientFeature='consumers'|'payments'|'pointsLedger'|'transactions'|'decoration'|'helpCenter'|'sms'|'subscriptions'|'wechatMini'|'wechatOfficial'
-type ClientAccess={key:string;permissions:string[];features:ClientFeature[]}
+type ClientAccess={key:string;permissions:string[];features:ClientFeature[];builtInRecharge?:boolean}
 export type TenantChoice={application?:ApplicationChoice|null;clientAccess?:ClientAccess;consoleRoutes?:ApplicationConsoleRoute[];canViewOverview?:boolean;canEnter?:boolean;id:string;name:string;enabled:boolean;expiresAt:string|null}
 export type ApplicationChoice={consoleRoutes?:ApplicationConsoleRoute[];key:string;name:string;state:string;expiresAt:string|null}
 export type TenantEntryView={permissions?:string[];tenants:TenantChoice[];tenant:TenantChoice|null;applications:ApplicationChoice[];application:ApplicationChoice|null;access:string;canViewOverview:boolean}

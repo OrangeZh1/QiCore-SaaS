@@ -1,5 +1,5 @@
 import {useMaintenanceReload} from './maintenance'
-import {ref} from 'vue'
+import {computed,ref} from 'vue'
 import {onShow,onUnload} from '@dcloudio/uni-app'
 import {api,getToken,identityScope,message,consumerLogin} from './api'
 import {runtimeConfig} from './runtime-config'
@@ -16,6 +16,7 @@ function sameOffer(previous:RechargeInput,next:RechargeInput){
 const finished=(status:string)=>['paid','cancelled','refunded','partial_refund','refund_pending','compensation_due'].includes(status)
 export function useRecharge(asset:'points'|'balance'){
  const wallet=ref<Wallet|null>(null),catalog=ref<RechargeCatalog|null>(null),guest=ref(!getToken()),action=ref(''),error=ref(''),createAction=ref(''),createError=ref(''),pending=ref<Pending|null>(null)
+ const builtInRecharge=computed(()=>catalog.value?.builtInRecharge!==false)
  let alive=true,sequence=0,scope='',site=''
  const siteScope=()=>{const c=runtimeConfig();return[c.apiBase,c.tenantId,c.applicationKey].join('|')}
  const storage=()=> 'zjz-recharge:'+identityScope()+':'+asset
@@ -52,7 +53,7 @@ export function useRecharge(asset:'points'|'balance'){
   finally{if(alive&&n===sequence){action.value='';if(site!==siteScope()||consumerScope()!==own||!getToken()&&!guest.value)invalidate({scope:own,message:'登录状态已变化，请重新读取账户'})}}
  }
  async function submit(input?:RechargeInput){
-  if(!alive||createAction.value||action.value)return
+  if(!alive||createAction.value||action.value||input&&!builtInRecharge.value)return
   if(guest.value){consumerLogin();return}
   if(consumerScope()!==scope||site!==siteScope()){await load();return}
   const own=scope,key=storage(),n=sequence;createAction.value=input?'create':'resume';createError.value=''
@@ -75,6 +76,8 @@ export function useRecharge(asset:'points'|'balance'){
     if(!input){uni.removeStorageSync(key);pending.value=null;createError.value='原订单已移除，请重新选择充值内容';return}
     saved=null
    }
+   // Recovery may look up a historical order, but never replay a create request after opt-out.
+   if(!builtInRecharge.value)return
    if(!saved){if(!input)return;saved={input:{...input,requestKey:rechargeKey()}};uni.setStorageSync(key,saved);pending.value=saved}
    // Only this explicit user action may retry the original idempotent request, after a lookup.
    const order=await api<{id:string}>('/recharge/orders','POST',saved.input)
@@ -82,8 +85,12 @@ export function useRecharge(asset:'points'|'balance'){
    uni.setStorageSync(key,{...saved,id:order.id})
    if(current(n,own)){pending.value={...saved,id:order.id};open(order.id)}
   }catch(e){if(current(n,own)){
-   if([401,403].includes((e as any)?.status)){invalidate({scope:own,message:message(e)});return}
    const code=(e as any)?.code
+   if(code==='BUILT_IN_RECHARGE_DISABLED'){
+    if(catalog.value)catalog.value={...catalog.value,builtInRecharge:false}
+    return
+   }
+   if([401,403].includes((e as any)?.status)){invalidate({scope:own,message:message(e)});return}
    if(['RECHARGE_CONFLICT','RECHARGE_UNAVAILABLE','RECHARGE_AMOUNT_INVALID','WALLET_INPUT_INVALID'].includes(code)){uni.removeStorageSync(key);pending.value=null}
    createError.value=(e as any)?.status===0?'订单结果待确认，请继续原订单，避免重复下单。':message(e)
   }}finally{if(alive&&n===sequence){createAction.value='';if(consumerScope()!==own||!getToken())invalidate({scope:own,message:'登录状态已变化，请重新读取账户'})}}
@@ -91,5 +98,5 @@ export function useRecharge(asset:'points'|'balance'){
  function open(id:string){uni.navigateTo({url:'/pages/orders/index?orderId='+encodeURIComponent(id)+'&view=payment'})}
  useMaintenanceReload(()=>load('maintenance'),()=>!!action.value||!!createAction.value)
  onShow(()=>void load());onUnload(()=>{alive=false;sequence++;clearPrivate()})
- return{wallet,catalog,guest,action,error,createAction,createError,pending,load,submit,invalidate}
+ return{wallet,catalog,builtInRecharge,guest,action,error,createAction,createError,pending,load,submit,invalidate}
 }

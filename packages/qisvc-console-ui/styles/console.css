@@ -603,8 +603,9 @@
 .page-enter-from { opacity: 0; transform: translateY(6px); }
 .page-leave-to { opacity: 0; transform: translateY(-3px); }
 
-/* Keep the heading and skeleton visible while the new page is loading. */
-.qisvc-console-stage > .console-navigation-state > *,
+/* Do not fade the page, its cards and its heading in separate passes. */
+.qisvc-console-stage > .console-navigation-state:not(.console-navigation-progress) > *,
+.qisvc-console-stage > .console-route-body :is(.qisvc-surface-card, .surface-card),
 .qisvc-console-stage .console-page-content .qisvc-console-page-heading {
   animation: none;
 }
@@ -614,13 +615,15 @@
   from { transform: translateY(6px); }
   to { transform: translateY(0); }
 }
+.qisvc-console-stage > .console-route-body > *,
 .qisvc-console-stage > * > :is(.console-page-content, :has(> .console-page-content)) {
-  animation: qisvc-console-page-rise 200ms cubic-bezier(.22, 1, .36, 1);
+  animation: qisvc-console-page-rise 160ms cubic-bezier(.22, 1, .36, 1);
+  animation-delay: 0;
 }
 .qisvc-console-stage > * > .page-enter-from { opacity: 1; }
 
-/* Vue still measures leave durations inside the hidden outgoing page slot. */
-.qisvc-console-stage > div[aria-hidden="true"] > .page-leave-active {
+/* Navigation keeps the previous view readable and inert until the new one mounts. */
+.qisvc-console-stage > .console-route-body[aria-hidden="true"] > .page-leave-active {
   animation: none;
   transition: none;
 }

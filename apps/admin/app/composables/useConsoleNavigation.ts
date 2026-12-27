@@ -1,4 +1,4 @@
-export type ConsoleNavigationTarget={path:string;fullPath:string;portal:'admin'|'tenant';document:boolean;error:string}
+export type ConsoleNavigationTarget={path:string;sourcePath:string;fullPath:string;portal:'admin'|'tenant';document:boolean;error:string}
 
 export function useConsoleNavigation(){
  const target=useState<ConsoleNavigationTarget|null>('console-navigation',()=>null),route=useRoute()

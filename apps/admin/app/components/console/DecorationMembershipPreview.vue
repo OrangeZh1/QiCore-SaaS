@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import {computed} from 'vue'
+import {computed,inject} from 'vue'
 import {decorationOptions} from '../../../../api/src/core/decoration-options.mjs'
 import type {DecorationBlock,DecorationMember,DecorationLink} from '../../../../api/src/core/decoration-types'
 import {decorationIconUrl} from '../../../../api/src/core/decoration-framework.mjs'
 import {memberCardContent,memberCardStyle,accountAssetItems,accountAssetStyle,decorationUnitStyle} from '../../../../api/src/core/decoration-components.mjs'
 const props=defineProps<{merged?:boolean;block:DecorationBlock;member?:DecorationMember|null;editable?:boolean;primary:string;imageUrl:(id:string)=>string}>()
 const emit=defineEmits<{navigate:[target:DecorationLink]}>()
-const card=computed(()=>memberCardContent(props.block,props.member)),assets=computed(()=>accountAssetItems(props.member,props.block))
+const builtInRecharge=inject('qicore-built-in-recharge',computed(()=>true))
+const card=computed(()=>memberCardContent(props.block,props.member)),assets=computed(()=>accountAssetItems(props.member,props.block,builtInRecharge.value))
 const assetOptions=computed(()=>decorationOptions(props.block)),assetStyle=computed(()=>decorationUnitStyle(accountAssetStyle(props.block,props.primary)))
 const style=computed(()=>decorationUnitStyle(memberCardStyle(props.block,props.primary)))
 const icon=computed(()=>props.block.imageId?props.imageUrl(props.block.imageId):!props.block.icon&&props.block.builtin?props.imageUrl(props.block.builtin):decorationIconUrl(props.block.icon||'crown').replace('.svg','-blue.svg'))

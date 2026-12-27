@@ -118,6 +118,8 @@ try{
  await page.evaluate(()=>window.__sidebar=document.querySelector('[aria-label="主导航"]'));
  let offset=calls.length;await page.getByRole('link',{name:'会员等级',exact:true}).click();await page.locator('.console-navigation-state').waitFor();assert.equal(await page.title(),'会员等级 · 租户后台 · 导航验收');
  assert.equal(await page.getByRole('link',{name:'会员等级',exact:true}).getAttribute('aria-current'),'page');
+ assert.equal(await page.locator('.console-route-body').getByRole('heading',{name:'用户列表',exact:true,includeHidden:true}).isVisible(),true,'keep the previous content visible during loading');
+ assert.equal(await page.locator('.console-route-body').evaluate(node=>node.inert),true);
  assert.equal(await page.getByRole('button',{name:'刷新当前页面',exact:true}).isDisabled(),true);assert.equal(await page.getByRole('button',{name:'刷新当前页面',exact:true}).locator('.animate-spin').count(),0);
  await page.screenshot({path:join(evidence,'pending.png'),animations:'disabled'});await settled();await page.getByRole('heading',{name:'会员等级',exact:true}).waitFor();
  const mark=await page.evaluate(()=>window.__navigationMarks.at(-1));assert.ok(mark.feedbackMs>=0&&mark.feedbackMs<500,JSON.stringify(mark));
@@ -158,7 +160,7 @@ try{
  await page.screenshot({path:join(evidence,'ready.png'),animations:'disabled'});
  await platformContent();
  await page.emulateMedia({reducedMotion:'reduce'});await page.goto(origin+'/tenant/users');await hydrated();await page.getByRole('link',{name:'会员等级',exact:true}).click();await page.locator('.console-navigation-state').waitFor();
- assert.equal(await page.locator('.console-navigation-skeleton').evaluate(node=>getComputedStyle(node).animationName),'none');await page.setViewportSize({width:390,height:844});
+ assert.equal(await page.locator('.console-navigation-bar').evaluate(node=>getComputedStyle(node).animationName),'none');await page.setViewportSize({width:390,height:844});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:join(evidence,'mobile-pending.png'),animations:'disabled'});await settled();checks.push({name:'reduced-motion-and-narrow-layout',passed:true});
  assert.deepEqual(errors,[]);assert.deepEqual(unknown,[]);await writeFile(join(evidence,'result.json'),JSON.stringify({checks,errors,unknown},null,2));console.log(JSON.stringify({checks,errors,unknown},null,2));
  }

@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {Wallet,walletScope,walletHash,walletParse,walletEntry} from './wallet.mjs';
 import {fail} from './errors.mjs';
 import {assertConsumerActive} from './consumer-lifecycle.mjs';
-import {hasApplicationPermission} from '../applications/registry.mjs';
+import {application,hasApplicationPermission} from '../applications/registry.mjs';
 import {frameworkKey} from '../applications/framework.mjs';
 import {normalizeAccountImage} from './account-image.mjs';
 
@@ -21,17 +21,88 @@ const orderInput=z.discriminatedUnion('kind',[
 const query=z.object({page:z.coerce.number().int().min(1).max(100000).default(1),pageSize:z.coerce.number().int().min(1).max(50).default(20),status:z.enum(['all','pending','paid','refunded','cancelled']).default('all'),kind:z.enum(['all','points_recharge','balance_recharge']).default('all'),q:z.string().trim().max(100).default('')}).strict();
 const orderSelect=o=>({id:o.id,kind:o.kind,name:o.product.name,originalAmountCents:o.amount,amountCents:o.amount,currency:o.currency,status:o.status,createdAt:o.createdAt,product:o.product});
 const sorted=rows=>[...rows].sort((a,b)=>a.sort-b.sort||a.id.localeCompare(b.id));
+function requireBuiltInRecharge(definition){
+ if(definition.builtInRecharge===false)fail('BUILT_IN_RECHARGE_DISABLED','当前应用已关闭内置充值',403);
+}
 export class Recharge {
  constructor(db,{storage=null}={}){this.db=db;this.storage=storage;this.wallet=new Wallet(db);this.apps=this.wallet.apps;this.payments=null}
  async audit(db,s,action,details){await db.audit.create({data:{id:randomUUID(),scope:'tenant',tenantId:s.tenantId,applicationKey:s.applicationKey,actor:s.impersonatedBy||s.id||'system',action,details:{...details,...(s.delegated?{targetAdminId:s.id}:{})}}})}
  async setting(db,s){const row=await db.rechargeSetting.findUnique({where:{tenantId_applicationKey:{tenantId:s.tenantId,applicationKey:s.applicationKey}}});return{version:row?.version||0,config:row?.config||rechargeDefaults()}}
- async adminContext(db,s,tenantId,key,permission='entitlements.read',lock=false){const context=await this.apps.featureContext(db,s,tenantId,key,'payments',permission);if(!context.selected)fail('APPLICATION_REQUIRED','请选择应用');await this.apps.admin(s,tenantId,context.selected.key,permission,db,lock);if(permission==='entitlements.write')await this.apps.admin(s,tenantId,context.selected.key,'entitlements.read',db);return{tenantId,applicationKey:context.selected.key,canWrite:context.permissions.includes('entitlements.write')}}
- async config(s,tenantId,key){return this.apps.transaction(async db=>{const ctx=await this.adminContext(db,s,tenantId,key);return{...await this.setting(db,ctx),...ctx}})}
- async saveConfig(s,tenantId,key,input){const q=walletParse(z.object({version:z.number().int().nonnegative(),config:rechargeConfigSchema}).strict(),input);return this.apps.transaction(async db=>{const ctx=await this.adminContext(db,s,tenantId,key,'entitlements.write',true),before=await this.setting(db,ctx);if(before.version!==q.version)fail('RECHARGE_CONFLICT','充值配置已变化，请刷新后再保存',409);for(const [rows,previous] of [[q.config.points,before.config.points],[q.config.balance.tiers,before.config.balance.tiers]])for(const tier of rows){const old=previous.find(item=>item.id===tier.id);if(tier.image===undefined){if(old&&Object.prototype.hasOwnProperty.call(old,'image'))tier.image=old.image;continue}if(tier.image!==old?.image)tier.image=await normalizeAccountImage(tier.image,{storage:this.storage,siteId:tenantId,size:512,fit:'contain'})}const row=await db.rechargeSetting.upsert({where:{tenantId_applicationKey:{tenantId,applicationKey:ctx.applicationKey}},create:{tenantId,applicationKey:ctx.applicationKey,config:q.config},update:{config:q.config,version:{increment:1}}});await this.audit(db,{...s,...ctx},'recharge.settings',{before,after:{version:row.version,config:row.config}});return{version:row.version,config:row.config,...ctx}})}
- async publicCatalog(input){const q=walletParse(z.object({tenantId:z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),applicationKey:z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/)}).strict(),input);await this.apps.available(q.tenantId,q.applicationKey);const row=await this.setting(this.db,q);await this.apps.available(q.tenantId,q.applicationKey);return{version:row.version,points:sorted(row.config.points.filter(p=>p.enabled)),balance:{...row.config.balance,tiers:sorted(row.config.balance.tiers.filter(p=>p.enabled))}}}
- async catalog(s){return this.apps.transaction(async db=>{await this.wallet.authorize(db,s);const row=await this.setting(db,s),result={version:row.version,points:sorted(row.config.points.filter(p=>p.enabled)),balance:{...row.config.balance,tiers:sorted(row.config.balance.tiers.filter(p=>p.enabled))},policy:{expiresAt:null,customGiftCents:0,refund:'unused_order_all_assets'}};await this.wallet.authorize(db,s);return result})}
+ async adminContext(db,s,tenantId,key,permission='entitlements.read',lock=false){
+  const context=await this.apps.featureContext(db,s,tenantId,key,'payments',permission);
+  if(!context.selected)fail('APPLICATION_REQUIRED','请选择应用');
+  const applicationKey=context.selected.key;
+  await this.apps.admin(s,tenantId,applicationKey,permission,db,lock);
+  if(permission==='entitlements.write')await this.apps.admin(s,tenantId,applicationKey,'entitlements.read',db);
+  return{tenantId,applicationKey,canWrite:context.permissions.includes('entitlements.write'),...(application(applicationKey).builtInRecharge===false?{builtInRecharge:false}:{})};
+ }
+ async config(s,tenantId,key){
+  return this.apps.transaction(async db=>{
+   const ctx=await this.adminContext(db,s,tenantId,key);
+   requireBuiltInRecharge(ctx);
+   return{...await this.setting(db,ctx),...ctx};
+  });
+ }
+ async saveConfig(s,tenantId,key,input){
+  const q=walletParse(z.object({version:z.number().int().nonnegative(),config:rechargeConfigSchema}).strict(),input);
+  return this.apps.transaction(async db=>{
+   const ctx=await this.adminContext(db,s,tenantId,key,'entitlements.write',true);
+   requireBuiltInRecharge(ctx);
+   const before=await this.setting(db,ctx);
+   if(before.version!==q.version)fail('RECHARGE_CONFLICT','充值配置已变化，请刷新后再保存',409);
+   for(const [rows,previous] of [[q.config.points,before.config.points],[q.config.balance.tiers,before.config.balance.tiers]])for(const tier of rows){
+    const old=previous.find(item=>item.id===tier.id);
+    if(tier.image===undefined){if(old&&Object.prototype.hasOwnProperty.call(old,'image'))tier.image=old.image;continue}
+    if(tier.image!==old?.image)tier.image=await normalizeAccountImage(tier.image,{storage:this.storage,siteId:tenantId,size:512,fit:'contain'});
+   }
+   const row=await db.rechargeSetting.upsert({where:{tenantId_applicationKey:{tenantId,applicationKey:ctx.applicationKey}},create:{tenantId,applicationKey:ctx.applicationKey,config:q.config},update:{config:q.config,version:{increment:1}}});
+   await this.audit(db,{...s,...ctx},'recharge.settings',{before,after:{version:row.version,config:row.config}});
+   return{version:row.version,config:row.config,...ctx};
+  });
+ }
+ // Preserve the same explicit ledger selection as saving an empty recharge
+ // configuration. Never replace tiers or advance a previously enabled version.
+ async enableWallet(s,tenantId,key,input={}){
+  walletParse(z.object({}).strict(),input);
+  if(!key)fail('APPLICATION_REQUIRED','请选择应用');
+  return this.apps.transaction(async db=>{
+   const ctx=await this.adminContext(db,s,tenantId,key,'entitlements.write',true);
+   if(ctx.builtInRecharge!==false)fail('WALLET_ENABLE_UNAVAILABLE','请在充值配置中启用公共钱包',403);
+   const scope={tenantId,applicationKey:ctx.applicationKey};
+   const existing=await db.rechargeSetting.findUnique({where:{tenantId_applicationKey:scope},select:{version:true}});
+   if(existing){
+    if(!(existing.version>0))fail('WALLET_NOT_ENABLED','请先核查原钱包配置',409);
+    return{applicationKey:ctx.applicationKey,enabled:true,version:existing.version,created:false};
+   }
+   const {version}=await db.rechargeSetting.create({data:{...scope,config:rechargeDefaults()},select:{version:true}});
+   await this.audit(db,{...s,...ctx},'wallet.enable',{version});
+   return{applicationKey:ctx.applicationKey,enabled:true,version,created:true};
+  });
+ }
+ async offers(db,s){
+  if(application(s.applicationKey).builtInRecharge===false)return{builtInRecharge:false,version:0,...rechargeDefaults()};
+  const row=await this.setting(db,s);
+  return{version:row.version,points:sorted(row.config.points.filter(p=>p.enabled)),balance:{...row.config.balance,tiers:sorted(row.config.balance.tiers.filter(p=>p.enabled))}};
+ }
+ async publicCatalog(input){
+  const q=walletParse(z.object({tenantId:z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),applicationKey:z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/)}).strict(),input);
+  await this.apps.available(q.tenantId,q.applicationKey);
+  const result=await this.offers(this.db,q);
+  await this.apps.available(q.tenantId,q.applicationKey);
+  return result;
+ }
+ async catalog(s){
+  return this.apps.transaction(async db=>{
+   await this.wallet.authorize(db,s);
+   const result=await this.offers(db,s);
+   await this.wallet.authorize(db,s);
+   return{...result,policy:{expiresAt:null,customGiftCents:0,refund:'unused_order_all_assets'}};
+  });
+ }
  async create(s,input){const q=walletParse(orderInput,input),payloadHash=walletHash(q);return this.apps.transaction(async db=>{
   await this.wallet.authorize(db,s,true);const old=await db.rechargeOrder.findUnique({where:{tenantId_applicationKey_userId_requestKey:{...walletScope(s),requestKey:q.requestKey}}});if(old){if(old.payloadHash!==payloadHash)fail('RECHARGE_REQUEST_CONFLICT','同一请求不能更换充值内容',409);return this.expose(db,old)}
+  // A retry can still recover an existing order after the application opts out.
+  requireBuiltInRecharge(application(s.applicationKey));
   const row=await this.setting(db,s);if(row.version!==q.version)fail('RECHARGE_CONFLICT','充值档位已变化，请重新选择',409);
   let amount,product,kind=q.kind;
   if(kind==='points_recharge'){const pkg=row.config.points.find(p=>p.id===q.packageId&&p.enabled);if(!pkg)fail('RECHARGE_UNAVAILABLE','积分套餐已停用或不存在',409);amount=pkg.priceCents;product={...pkg,base:pkg.points,gift:pkg.giftPoints,asset:'points'}}
@@ -56,18 +127,18 @@ export class Recharge {
  async adminAssets(s,tenantId,key,userId,input=null){return this.apps.transaction(async db=>{
   const ctx=await this.adminContext(db,s,tenantId,key,input?'entitlements.write':'entitlements.read',!!input);await this.apps.admin(s,tenantId,key,'consumers.read',db);
   const target={...ctx,userId};if(!await db.consumerProfile.count({where:walletScope(target)}))fail('NOT_FOUND','用户不存在',404);
-  const enabled=(await this.setting(db,ctx)).version>0;
+  const state={enabled:(await this.setting(db,ctx)).version>0,...(ctx.builtInRecharge===false?{builtInRecharge:false}:{})};
   if(input){
-   // Saving recharge settings explicitly selects the public ledger; adjustments must not switch a legacy site implicitly.
-   if(!enabled)fail('WALLET_NOT_ENABLED','请先在充值管理保存配置以启用公共钱包，再调整积分',409);
+   // Adjustments must never switch a site's ledger implicitly.
+   if(!state.enabled)fail('WALLET_NOT_ENABLED',ctx.builtInRecharge===false?'请先启用公共钱包，再调整积分':'请先在充值管理保存配置以启用公共钱包，再调整积分',409);
    await assertConsumerActive(db,tenantId,key,userId);
    const q=walletParse(z.object({requestKey:z.uuid(),version:z.number().int().nonnegative(),kind:z.enum(['gift','adjust']),amount:z.number().int().positive().max(1000000),reason:z.string().trim().min(1).max(200)}).strict(),input),a=await this.wallet.account(db,target,'points',true),data={requestKey:q.requestKey,kind:q.kind,amount:q.amount,reference:q.requestKey,reason:q.reason,actor:s.impersonatedBy||s.id};
    const existing=await db.walletEntry.findUnique({where:{accountId_requestKey:{accountId:a.id,requestKey:q.requestKey}}});if(!existing&&a.version!==q.version)fail('WALLET_CONFLICT','资产已变化，请刷新后操作',409);
    const entry=q.kind==='gift'?await this.wallet.credit(db,target,'points',data,{version:q.version}):await this.wallet.debit(db,target,'points',data,{version:q.version});
    if(!existing)await this.audit(db,{...s,...ctx},'wallet.'+q.kind,{userId,entryId:entry.id,amount:q.amount,reason:q.reason});
-   return{enabled,assets:await this.wallet.summary(db,target),entry:walletEntry(entry)};
+   return{...state,assets:await this.wallet.summary(db,target),entry:walletEntry(entry)};
   }
-  return{enabled,assets:await this.wallet.summary(db,target)};
+  return{...state,assets:await this.wallet.summary(db,target)};
  })}
  async adminRecords(s,tenantId,key,userId,asset,q){return this.apps.transaction(async db=>{const ctx=await this.adminContext(db,s,tenantId,key);await this.apps.admin(s,tenantId,key,'consumers.read',db);return this.wallet.records(db,{...ctx,userId},asset,q)})}
 }

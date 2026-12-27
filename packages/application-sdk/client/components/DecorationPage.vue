@@ -21,7 +21,8 @@ import {collectionContent,decorationRenderGroups,immersiveDecoration,decorationU
 import DecorationLinks from './DecorationLinks.vue'
 import DecorationNotice from './DecorationNotice.vue'
 import NativeBannerAd from './NativeBannerAd.vue'
-const props=defineProps<{defaultAvatar?:string|null;customerService?:CustomerServiceConfig;targets?:DecorationRoute[];initialQuery?:string;focusCollection?:boolean;components?:DecorationApplicationComponent[];scheme:DecorationScheme;page:'home'|'profile';images:Record<string,string>;member?:DecorationMember|null;profile?:ProfileIdentity|null;nativeAdUnitId?:string}>()
+const props=defineProps<{rechargeDisabled?:boolean;defaultAvatar?:string|null;customerService?:CustomerServiceConfig;targets?:DecorationRoute[];initialQuery?:string;focusCollection?:boolean;components?:DecorationApplicationComponent[];scheme:DecorationScheme;page:'home'|'profile';images:Record<string,string>;member?:DecorationMember|null;profile?:ProfileIdentity|null;nativeAdUnitId?:string}>()
+provide('qicore-built-in-recharge',computed(()=>!props.rechargeDisabled))
 provide('qicore-customer-service',computed(()=>props.customerService))
 const nativeAdVisible=ref(true)
 const renderGroups=computed(()=>decorationRenderGroups(props.scheme[props.page].blocks))

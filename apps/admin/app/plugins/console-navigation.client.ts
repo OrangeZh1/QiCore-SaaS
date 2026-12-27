@@ -15,12 +15,12 @@ export default defineNuxtPlugin(nuxt=>{
    return
   }
   const interrupted=!!target.value
-  active=to;target.value={path:to.path,fullPath:to.fullPath,portal,document:false,error:''}
+  active=to;target.value={path:to.path,sourcePath:target.value?.sourcePath||from.path,fullPath:to.fullPath,portal,document:false,error:''}
   const pending=target.value,transition=to.meta.pageTransition
   if(transition!==false){
    const beforeEnter=typeof transition==='object'?transition.onBeforeEnter:undefined
    // Replacing a still-pending Suspense must not wait for that abandoned page's exit.
-   to.meta.pageTransition={...(typeof transition==='object'?transition:{}),...(interrupted?{mode:'default' as const}:{}),onBeforeEnter:async element=>{
+   to.meta.pageTransition={...(typeof transition==='object'?transition:{}),...(interrupted?{mode:'default' as const}:{}),css:false,onBeforeEnter:async element=>{
     // Suspense resolves before out-in removes the old page. Reveal content only
     // after insertion; KeepAlive also calls beforeEnter in its detached container.
     for(const hook of [beforeEnter].flat())hook?.(element)

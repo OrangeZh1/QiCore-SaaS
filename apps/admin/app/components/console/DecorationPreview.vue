@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {computed,provide} from 'vue'
 import DecorationCollection from './DecorationCollection.vue'
 import DecorationMembershipPreview from './DecorationMembershipPreview.vue'
 import {decorationIconUrl,decorationPreviewMember} from '../../../../api/src/core/decoration-framework.mjs'
@@ -14,9 +15,10 @@ import {collectionContent,decorationRenderGroups,immersiveDecoration,decorationU
 import DecorationCarousel from './DecorationCarousel.vue'
 import DecorationLinksPreview from './DecorationLinksPreview.vue'
 import DecorationNoticePreview from './DecorationNoticePreview.vue'
-const props=defineProps<{assets?:DecorationApplicationAssets;components?:DecorationApplicationComponent[];scheme:DecorationScheme;page:'home'|'profile';selected?:string;imageUrl:(id:string)=>string;editable?:boolean;miniProgram?:boolean;member?:DecorationMember|null;profile?:DecorationProfile|null}>()
+const props=defineProps<{rechargeDisabled?:boolean;assets?:DecorationApplicationAssets;components?:DecorationApplicationComponent[];scheme:DecorationScheme;page:'home'|'profile';selected?:string;imageUrl:(id:string)=>string;editable?:boolean;miniProgram?:boolean;member?:DecorationMember|null;profile?:DecorationProfile|null}>()
 defineEmits<{select:[id:string];selectPage:[];navigate:[target:DecorationLink];dropBlock:[id:string];drag:[id:string,event:PointerEvent]}>()
 const resolveImage=(id:string)=>props.assets?.[id]?.web||props.imageUrl(id)
+provide('qicore-built-in-recharge',computed(()=>!props.rechargeDisabled))
 const previewMember=computed(()=>decorationPreviewMember(props.profile,props.member))
 const pageData=computed(()=>props.scheme[props.page]),navigation=computed(()=>decorationNavigation(props.scheme))
 const renderGroups=computed(()=>decorationRenderGroups(pageData.value.blocks))

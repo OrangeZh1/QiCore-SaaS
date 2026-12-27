@@ -8,9 +8,11 @@ import {consoleBreadcrumbs,type ConsoleMenuGroup,type ConsoleMenuItem} from '../
 import {tenantMenuAccess} from '../../utils/tenant-entry'
 defineProps<{refreshing?:boolean}>()
 const emit=defineEmits<{refresh:[]}>(),route=useRoute(),auth=useApi('tenant')
-const {path:displayPath}=useConsoleNavigation()
+const {path:menuPath,target}=useConsoleNavigation()
+// Keep the layout and breadcrumb with the rendered page until Nuxt resolves its successor.
+const displayPath=computed(()=>target?.value?.error?menuPath.value:target?.value?.sourcePath||route.path)
 const sitePage=computed(()=>['/tenant/site','/tenant/storage'].includes(displayPath.value))
-const recordsPage=computed(()=>/^\/tenant\/payments\/(wechat|alipay|wechat-virtual)\/?$/.test(displayPath.value)||/^\/tenant\/(recharge|recharge-orders|channels|h5|member-levels|member-tags|user-settings|user-registration|after-sales|points-ledger|entitlements|entitlement-ledger|transactions|payments|mini-program|official-account|help|help-editor|customer-service|policy-editor|policies|subscriptions|sms|notifications|message-records)\/?$/.test(displayPath.value))
+const recordsPage=computed(()=>/^\/tenant\/payments\/(wechat|alipay|wechat-virtual)\/?$/.test(displayPath.value)||/^\/tenant\/(recharge|recharge-orders|channels|h5|member-levels|member-tags|user-settings|user-registration|after-sales|points-ledger|entitlements|entitlement-ledger|transactions|payments|mini-program|official-account|help|help-editor|customer-service|policy-editor|policies|subscriptions|sms|email|notifications|message-records)\/?$/.test(displayPath.value))
 const usersPage=computed(()=>/^\/tenant\/users\/?$/.test(displayPath.value))
 const packagesPage=computed(()=>/^\/tenant\/packages\/?$/.test(displayPath.value))
 const decorationSettingsPage=computed(()=>['/tenant/decoration-login','/tenant/decoration-theme','/tenant/decoration-navigation'].includes(displayPath.value))
@@ -60,7 +62,7 @@ const menuGroups=computed<ConsoleMenuGroup[]>(()=>{
  group('transactions','交易管理','i-lucide-credit-card',items(
   orders&&{label:'充值订单',icon:'i-lucide-banknote',to:'/tenant/recharge-orders'},
   orders&&!routes.some(item=>item.afterSales)&&{label:'订单管理',icon:'i-lucide-receipt-text',to:'/tenant/after-sales'},
-  canRead('payments','entitlements.read')&&{label:'充值配置',icon:'i-lucide-wallet',to:'/tenant/recharge'},
+  site.clientAccess?.builtInRecharge!==false&&canRead('payments','entitlements.read')&&{label:'充值配置',icon:'i-lucide-wallet',to:'/tenant/recharge'},
   canRead('transactions','orders.read')&&{label:'交易流水',icon:'i-lucide-arrow-right-left',to:'/tenant/transactions'}
  ))
  if(materials)baseGroups.push({key:'materials',label:'素材管理',icon:'i-lucide-images',to:'/tenant/materials',items:[]})
@@ -90,9 +92,10 @@ const menuGroups=computed<ConsoleMenuGroup[]>(()=>{
  ))
  const messages=items(
   sms&&{label:'短信配置',icon:'i-lucide-smartphone',to:'/tenant/sms'},
+  consumerSettings&&{label:'邮件配置',icon:'i-lucide-inbox',to:'/tenant/email'},
   canRead('subscriptions')&&{label:'订阅消息',icon:'i-lucide-message-circle',to:'/tenant/subscriptions'},
-  sms&&{label:'通知设置',icon:'i-lucide-settings',to:'/tenant/notifications'},
-  sms&&{label:'发送记录',icon:'i-lucide-history',to:'/tenant/message-records'}
+  (sms||consumerSettings)&&{label:'通知设置',icon:'i-lucide-settings',to:'/tenant/notifications'},
+  (sms||consumerSettings||canRead('subscriptions'))&&{label:'发送记录',icon:'i-lucide-history',to:'/tenant/message-records'}
  )
  const siteSettings=grants.includes('tenant:settings.read')
  group('settings','系统设置','i-lucide-settings',items(
@@ -110,12 +113,12 @@ const menuGroups=computed<ConsoleMenuGroup[]>(()=>{
   ]},
   messages.length>0&&{key:'message-settings',label:'消息配置',icon:'i-lucide-message-circle',children:messages}
  ))
- return applicationMenus(baseGroups,routes,displayPath.value)
+ return applicationMenus(baseGroups,routes,menuPath.value)
 })
 const breadcrumbs=computed(()=>tenantContext.current.value?.site.consoleRoutes?.some(item=>item.path===displayPath.value)||['/tenant/workbench','/tenant/administrators','/tenant/roles'].includes(displayPath.value)||decorationPage.value||sitePage.value||recordsPage.value||packagesPage.value||usersPage.value?consoleBreadcrumbs(menuGroups.value,displayPath.value):materialPage.value?[{label:'素材管理'}]:[{label:displayPath.value==='/tenant/applications'?'站点状态':'选择租户站点'}])
 const {openGroups,toggleGroup}=useConsoleMenuExpansion('tenant',menuGroups,()=>tenantId.value)
 function refreshPage(){emit('refresh')}
 </script>
-<template><ConsoleFrame :class="{'decoration-overview-shell':decorationOverviewPage,'h5-channel-shell':displayPath==='/tenant/h5'}" :fill="materialPage||decorationSettingsPage||decorationOverviewPage||displayPath==='/tenant/h5'" :workspace="decorationSettingsPage||decorationOverviewPage||displayPath==='/tenant/h5'" :stretch="displayPath==='/tenant/official-account'" :standalone="displayPath==='/tenant'" portal="tenant" brand-to="/tenant" :breadcrumbs="breadcrumbs" :refreshing="refreshing" @refresh="refreshPage"><template #context><TenantSiteSwitcher/></template><template #navigation="{collapsed}"><template v-for="group in menuGroups" :key="group.key"><ConsoleSidebarLink v-if="group.to" :label="group.label" :icon="group.icon" :to="group.to" :active="displayPath===group.to||group.key==='channels'&&['/tenant/mini-program','/tenant/official-account','/tenant/h5'].includes(displayPath)" :collapsed="collapsed"/><AreaSidebarGroup v-else :group-key="group.key" :label="group.label" :icon="group.icon" :items="group.items" :open-groups="openGroups" :collapsed="collapsed" @toggle="toggleGroup"/></template></template><slot/></ConsoleFrame></template>
+<template><ConsoleFrame :class="{'decoration-overview-shell':decorationOverviewPage,'h5-channel-shell':displayPath==='/tenant/h5'}" :fill="materialPage||decorationSettingsPage||decorationOverviewPage||displayPath==='/tenant/h5'" :workspace="decorationSettingsPage||decorationOverviewPage||displayPath==='/tenant/h5'" :stretch="displayPath==='/tenant/official-account'" :standalone="displayPath==='/tenant'" portal="tenant" brand-to="/tenant" :breadcrumbs="breadcrumbs" :refreshing="refreshing" @refresh="refreshPage"><template #context><TenantSiteSwitcher/></template><template #navigation="{collapsed}"><template v-for="group in menuGroups" :key="group.key"><ConsoleSidebarLink v-if="group.to" :label="group.label" :icon="group.icon" :to="group.to" :active="menuPath===group.to||group.key==='channels'&&['/tenant/mini-program','/tenant/official-account','/tenant/h5'].includes(menuPath)" :collapsed="collapsed"/><AreaSidebarGroup v-else :group-key="group.key" :label="group.label" :icon="group.icon" :items="group.items" :open-groups="openGroups" :collapsed="collapsed" @toggle="toggleGroup"/></template></template><slot/></ConsoleFrame></template>
 
 <style scoped>@media(max-width:900px){.h5-channel-shell :deep(.qisvc-console-panel){height:auto;min-height:100dvh;overflow:visible}.h5-channel-shell :deep(.qisvc-console-panel-body){overflow:visible!important}.h5-channel-shell :deep(.console-frame-stage){height:auto}.h5-channel-shell :deep(.console-page-content){flex:none}}</style>

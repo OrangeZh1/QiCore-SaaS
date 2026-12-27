@@ -43,10 +43,10 @@ export function memberCardContent(block,member){
  levelName:!member?'未登录':member.level===undefined?'等级待获取':member.level?.name||'未设置等级',
  action:block.options?.buttonText||(block.type==='member-level'?'查看等级':'查看权益'),target:block.target||member?.levelTarget||'system:member-levels'};
 }
-export function accountAssetItems(member,block={}){
- const assets=member?.accountAssets,o=decorationOptions(block);
- return [{key:'points',icon:'coins',label:o.assetPointsLabel||'积分',value:(assets?.points??0).toLocaleString(),action:'积分充值',target:'member'},
- {key:'balance',icon:'wallet',label:o.assetBalanceLabel||'余额（元）',value:((assets?.balanceCents??0)/100).toFixed(2),action:'余额充值',target:'system:recharge'}].filter(item=>item.key==='points'?o.assetPoints:o.assetBalance);
+export function accountAssetItems(member,block={},builtInRecharge=true){
+ const assets=member?.accountAssets,o=decorationOptions(block),records=builtInRecharge===false;
+ return [{key:'points',icon:'coins',label:o.assetPointsLabel||'积分',value:(assets?.points??0).toLocaleString(),action:records?'积分明细':'积分充值',target:records?'system:points-records':'member'},
+ {key:'balance',icon:'wallet',label:o.assetBalanceLabel||'余额（元）',value:((assets?.balanceCents??0)/100).toFixed(2),action:records?'余额明细':'余额充值',target:records?'system:balance-records':'system:recharge'}].filter(item=>item.key==='points'?o.assetPoints:o.assetBalance);
 }
 export function accountAssetStyle(block,primary){
  const o=decorationOptions(block),accent=o.assetTheme?primary:o.assetAccent;

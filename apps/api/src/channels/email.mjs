@@ -1,7 +1,8 @@
 import nodemailer from 'nodemailer';
 import { z } from 'zod';
+import { publicAddress } from '../storage/providers.mjs';
 
-// Operator-owned SMTP settings only. Tenant and consumer inputs never select a relay.
+// The consumer never supplies transport options. Only use a verified site configuration.
 const settings = z.object({
   host: z.string().trim().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/),
   port: z.coerce.number().int().min(1).max(65535),
@@ -10,15 +11,19 @@ const settings = z.object({
   pass: z.string().min(1),
 });
 
-export function emailTransport(env = process.env, createTransport = nodemailer.createTransport) {
-  const parsed = settings.safeParse({
+export function emailTransport(env, createTransport = nodemailer.createTransport) {
+  return createSender(env.EMAIL_AUTH_SEND_ENABLED === 'true' ? {
     host: env.QICORE_SMTP_HOST,
     port: env.QICORE_SMTP_PORT ?? '465',
     from: env.QICORE_SMTP_FROM,
     user: env.QICORE_SMTP_USER,
     pass: env.QICORE_SMTP_PASSWORD,
-  });
-  if (env.EMAIL_AUTH_SEND_ENABLED !== 'true' || !parsed.success) {
+  } : null, createTransport);
+}
+
+function createSender(config, createTransport) {
+  const parsed = settings.safeParse(config);
+  if (!parsed.success) {
     return { configured: false, async send() { throw Error('EMAIL_AUTH_NOT_READY'); } };
   }
 
@@ -42,4 +47,18 @@ export function emailTransport(env = process.env, createTransport = nodemailer.c
       if (sent.accepted?.length !== 1 || sent.rejected?.length) throw Error('EMAIL_SEND_REJECTED');
     },
   };
+}
+
+// Pin the checked DNS result for the connection, preserving the configured hostname
+// for SNI and certificate verification on both TLS and STARTTLS.
+export function tenantEmailTransport(config, { resolve, createTransport = nodemailer.createTransport } = {}) {
+  const host = config.host;
+  return createSender([465, 587].includes(config.port) ? config : null, options => ({
+    async sendMail(message) {
+      const answer = await publicAddress({ hostname: host }, resolve);
+      if (answer.family === 6 && !/^[23][0-9a-f]{3}:/i.test(answer.address)) throw Error('PRIVATE_NETWORK_REJECTED');
+      const smtp = createTransport({ ...options, host: answer.address, tls: { servername: host } });
+      return smtp.sendMail(message);
+    },
+  }));
 }

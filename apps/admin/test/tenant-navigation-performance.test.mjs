@@ -32,6 +32,20 @@ async function fixture({hydrating=false,nativeRoutes,brandCurrent=false}={}){
  return{run:output.default,context,branding,auth,requests,moves,route,resolve,site};
 }
 
+test('关闭内置充值的站点拒绝充值配置、套餐旧址与带租户链接，历史订单仍可进入',async()=>{
+ for(const path of ['/tenant/recharge','/tenant/packages','/tenant/site/recharge','/tenant/site/packages','/tenant/recharge-orders']){
+  const c=await fixture();c.site.clientAccess={builtInRecharge:false}
+  const result=c.run(c.route(path),c.route('/tenant/users'));c.resolve()
+  if(path.endsWith('-orders'))await result
+  else await assert.rejects(result,{statusCode:403})
+  assert.equal(c.moves.length,0)
+ }
+ const cached=await fixture({hydrating:true});cached.site.clientAccess={builtInRecharge:false}
+ await assert.rejects(cached.run(cached.route('/tenant/recharge'),cached.route()),{statusCode:403})
+ const defaults=await fixture(),legacy=defaults.run(defaults.route('/tenant/packages',{tab:'balance'}),defaults.route())
+ defaults.resolve();await legacy;assert.equal(defaults.moves[0][0].path,'/tenant/recharge');assert.equal(defaults.moves[0][0].query.tab,'balance')
+})
+
 test('SSR hydration and UI-only tabs reuse the verified, unexpired account and site',async()=>{
  const c=await fixture({hydrating:true});await c.run(c.route(),c.route());assert.equal(c.requests.length,0);
  const d=await fixture();await d.run(d.route(undefined,{tab:'theme',page:'home'}),d.route(undefined,{page:'profile'}));assert.equal(d.requests.length,0);

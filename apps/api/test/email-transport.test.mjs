@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import nodemailer from 'nodemailer';
-import { emailTransport } from '../src/channels/email.mjs';
+import { emailTransport, tenantEmailTransport } from '../src/channels/email.mjs';
 
 const configured = {
   EMAIL_AUTH_SEND_ENABLED: 'true',
@@ -9,6 +9,29 @@ const configured = {
   QICORE_SMTP_USER: 'fixture', QICORE_SMTP_PASSWORD: 'test-only',
 };
 const message = { email: 'recipient@example.test', code: '240185' };
+
+test('按站点投递只连接已核验的公网地址，证书仍校验原域名', async () => {
+  const site = { host: 'smtp.example.test', port: 587, from: 'sender@example.test', user: 'sender', pass: 'fixture' };
+  const ip = { family: 4, address: '203.0.113.4' };
+  const sender = tenantEmailTransport(site, {
+    resolve: async hostname => { assert.equal(hostname, site.host); return [ip]; },
+    createTransport(options) {
+      assert.equal(options.host, ip.address);
+      assert.equal(options.tls.servername, site.host);
+      assert.equal(options.requireTLS, true);
+      return { async sendMail(input) { return { accepted: [input.to] }; } };
+    },
+  });
+  await sender.send(message);
+  for (const address of ['127.0.0.1', '10.2.0.1', '169.254.169.254', '::1', '::ffff:127.0.0.1']) {
+    const blocked = tenantEmailTransport(site, {
+      resolve: async () => [ip, { address, family: address.includes(':') ? 6 : 4 }],
+      createTransport() { assert.fail('unexpected SMTP connection'); },
+    });
+    await assert.rejects(blocked.send(message), /PRIVATE_NETWORK_REJECTED/);
+  }
+  assert.equal(tenantEmailTransport({ ...site, port: 25 }).configured, false);
+});
 
 test('邮件发送必须显式开启且配置完整', async () => {
   for (const env of [{}, { ...configured, EMAIL_AUTH_SEND_ENABLED: 'false' },

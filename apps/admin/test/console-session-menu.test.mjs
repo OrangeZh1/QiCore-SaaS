@@ -7,6 +7,8 @@ import {parse,compileScript} from 'vue/compiler-sfc'
 import {renderToString} from 'vue/server-renderer'
 import * as navigation from '../app/utils/console-navigation.ts'
 import * as tenantEntry from '../app/utils/tenant-entry.ts'
+import {consoleTitle} from '../app/utils/console-title.ts'
+import {isTenantPage,legacyTenantRoute} from '../app/utils/tenant-routes.ts'
 import {platformConsole} from '../app/config/console.ts'
 
 function load(source,modules,globals={}){
@@ -67,11 +69,48 @@ test('active app menus use only supported features and effective permissions, pr
  assert.deepEqual(p.paths(),shared)
  site.application.state='available'
  site.clientAccess={key:'demo',permissions:['orders.read','settings.read'],features:['transactions','subscriptions','wechatMini']}
- assert.deepEqual(p.paths(),['/tenant/workbench','/tenant/transactions','/tenant/materials','/tenant/mini-program','/tenant/roles','/tenant/site','/tenant/storage','/tenant/subscriptions'])
+ assert.deepEqual(p.paths(),['/tenant/workbench','/tenant/transactions','/tenant/materials','/tenant/mini-program','/tenant/roles','/tenant/site','/tenant/storage','/tenant/subscriptions','/tenant/message-records'])
  site.clientAccess.permissions=[]
  assert.deepEqual(p.paths(),shared)
  p.tenantId.value='b'
  assert.deepEqual(p.paths(),[])
+})
+
+test('仅显式关闭内置充值隐藏充值配置，保留历史订单、支付方式、用户和售后',async()=>{
+ const p=await shell('tenant/TenantConsoleShell.vue',[]),site=p.current.value.site
+ site.clientAccess={key:'system',permissions:['settings.read','consumers.read','entitlements.read','orders.read'],features:['consumers','payments']}
+ await p.render()
+ const paths=p.paths()
+ for(const path of ['/tenant/users','/tenant/recharge','/tenant/recharge-orders','/tenant/payments','/tenant/after-sales'])assert.ok(paths.includes(path))
+ site.clientAccess.key='demo'
+ assert.deepEqual(p.paths(),paths)
+ site.clientAccess.builtInRecharge=false
+ assert.deepEqual(p.paths(),paths.filter(path=>path!=='/tenant/recharge'))
+ site.clientAccess.builtInRecharge=true
+ assert.deepEqual(p.paths(),paths)
+})
+
+test('邮件配置使用会员设置读取权限，支持系统域且与短信权限独立',async()=>{
+ const path='/tenant/email'
+ assert.equal(isTenantPage(path),true)
+ assert.equal(legacyTenantRoute(path),null)
+ assert.deepEqual(legacyTenantRoute('/tenant/alpha/email'),{tenantId:'alpha',path})
+ assert.equal(consoleTitle(path,'平台','示例站点'),'邮件配置 · 租户后台 · 示例站点')
+ assert.equal(consoleTitle(path+'/?tab=config','平台','示例站点'),'邮件配置 · 租户后台 · 示例站点')
+ const p=await shell('tenant/TenantConsoleShell.vue',['tenant:clientSettings.read'])
+ const site=p.current.value.site
+ site.application=null
+ await p.render()
+ assert.ok(p.paths().includes(path))
+ site.application={key:'demo',state:'available'}
+ site.clientAccess={key:'demo',permissions:['settings.read'],features:['consumers']}
+ assert.ok(p.paths().includes(path));assert.ok(!p.paths().includes('/tenant/sms'))
+ assert.ok(p.paths().includes('/tenant/notifications'));assert.ok(p.paths().includes('/tenant/message-records'))
+ site.clientAccess.features=['sms']
+ assert.ok(!p.paths().includes(path));assert.ok(p.paths().includes('/tenant/sms'))
+ site.clientAccess.features=['consumers'];site.clientAccess.permissions=['consumers.read']
+ assert.ok(!p.paths().includes(path))
+ assert.ok(!p.paths().includes('/tenant/notifications'));assert.ok(!p.paths().includes('/tenant/message-records'))
 })
 
 test('system and older entry responses keep public menus without mixing app grants',async()=>{

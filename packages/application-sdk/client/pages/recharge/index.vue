@@ -13,13 +13,13 @@ import {useRecharge} from '../../lib/use-recharge'
 import {consumerLogin} from '../../lib/wallet'
 const tab=ref('recharge'),tabs=[{id:'recharge',label:'余额充值'},{id:'records',label:'余额明细'}]
 onLoad(options=>{if(options?.tab==='records')tab.value='records'})
-const {wallet,catalog,guest,action,error,createAction,createError,pending,load,submit,invalidate}=useRecharge('balance')
+const {wallet,catalog,builtInRecharge,guest,action,error,createAction,createError,pending,load,submit,invalidate}=useRecharge('balance')
 const amount=ref(''),selectedId=ref(''),custom=ref(false)
 const selected=computed(()=>catalog.value?.balance.tiers.find(item=>item.id===selectedId.value)||catalog.value?.balance.tiers[0]||null)
 const cents=computed(()=>custom.value?rechargeCents(amount.value):selected.value?.amountCents??null)
 const invalid=computed(()=>custom.value&&amount.value!==''&&(cents.value===null||!!catalog.value&&(cents.value<catalog.value.balance.minCents||cents.value>catalog.value.balance.maxCents)))
 const locked=computed(()=>!!action.value||!!createAction.value||!!pending.value&&!pending.value.id)
-const available=computed(()=>!!catalog.value&&(catalog.value.balance.tiers.length>0||catalog.value.balance.customEnabled))
+const available=computed(()=>builtInRecharge.value&&!!catalog.value&&(catalog.value.balance.tiers.length>0||catalog.value.balance.customEnabled))
 function orders(){uni.navigateTo({url:'/pages/orders/index'})}
 function choose(id:string){if(!locked.value){selectedId.value=id;custom.value=false}}
 function inputAmount(event:Event){if(!locked.value){amount.value=(event as unknown as {detail:{value:string}}).detail.value;custom.value=true}}
@@ -29,10 +29,10 @@ function purchase(){if(!catalog.value||cents.value===null||invalid.value)return;
  <view class="recharge-page">
   <ClientNavigation title="我的余额" back/>
   <view v-if="!guest" class="asset-summary"><view class="asset-summary-heading"><text>账户余额（元）</text><button v-if="wallet" role="button" @click="orders">订单记录<ClientChevron/></button></view><view>{{wallet?'¥'+money(wallet.balance.amount):'—'}}</view></view>
-  <ClientAssetTabs v-if="!guest" v-model="tab" :items="tabs" label="余额功能"/>
-  <ClientAssetRecords v-if="!guest&&tab==='records'" kind="balance" @unavailable="invalidate"/>
+  <ClientAssetTabs v-if="!guest&&catalog&&builtInRecharge" v-model="tab" :items="tabs" label="余额功能"/>
+  <ClientAssetRecords v-if="!guest&&(!builtInRecharge||tab==='records')" kind="balance" @unavailable="invalidate"/>
   <scroll-view enhanced v-else class="recharge-scroll" scroll-y :show-scrollbar="false"><view class="recharge-body">
-   <ClientPageState v-if="guest" title="登录后查看余额" description="查看收支明细，管理余额充值" @action="consumerLogin"/>
+   <ClientPageState v-if="guest" title="登录后查看余额" description="查看余额和收支明细" @action="consumerLogin"/>
    <view v-if="error" class="recharge-error" role="alert">{{error}}<button role="button" :loading="action==='retry'" :aria-disabled="!!action" :disabled="!!action" @click="load('retry')">重新加载</button></view>
    <view v-else-if="!guest&&action&&!catalog" class="recharge-state" role="status">正在读取余额信息…</view>
    <view v-if="createError" class="recharge-error" role="alert">{{createError}}<button v-if="!pending" role="button" :loading="action==='reload'" :disabled="!!action||!!createAction" @click="load('reload')">重新读取档位</button></view>

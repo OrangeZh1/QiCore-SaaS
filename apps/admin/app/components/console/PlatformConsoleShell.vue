@@ -7,8 +7,9 @@ import {platformLanding,consoleBreadcrumbs,filterConsoleItems,markConsoleItems,n
 import {platformConsole} from '../../config/console'
 defineProps<{refreshing?:boolean}>()
 const emit=defineEmits<{refresh:[]}>()
-const {path:displayPath}=useConsoleNavigation(),auth=useApi()
-const mapGroups=(groups:readonly ConsoleMenuGroup[])=>groups.map(group=>({...group,items:markConsoleItems(filterConsoleItems(group.items,auth.session.value),displayPath.value)})).filter(group=>group.items.length)
+const {path:menuPath,target}=useConsoleNavigation(),auth=useApi(),route=useRoute()
+const displayPath=computed(()=>target?.value?.error?menuPath.value:target?.value?.sourcePath||route.path)
+const mapGroups=(groups:readonly ConsoleMenuGroup[])=>groups.map(group=>({...group,items:markConsoleItems(filterConsoleItems(group.items,auth.session.value),menuPath.value)})).filter(group=>group.items.length)
 const menuLinks=computed(()=>filterConsoleItems(platformConsole.links,auth.session.value))
 const menuGroups=computed(()=>mapGroups(platformConsole.groups))
 const breadcrumbs=computed(()=>{
@@ -21,7 +22,7 @@ function refreshPage(){emit('refresh')}
 </script>
 <template>
   <ConsoleFrame v-if="auth.session.value" portal="admin" :brand-to="platformLanding(auth.session.value)" :breadcrumbs="breadcrumbs" :refreshing="refreshing" profile-to="/admin/profile" :fill="displayPath==='/admin/materials'" @refresh="refreshPage">
-    <template #navigation="{collapsed}"><template v-for="item in menuLinks"><ConsoleSidebarLink v-if="'to' in item" :key="item.to" :label="item.label" :icon="item.icon" :to="item.to" :active="normalizeConsolePath(displayPath)===item.to" :collapsed="collapsed"/></template><template v-for="group in menuGroups" :key="group.key"><ConsoleSidebarLink v-if="group.to" :label="group.label" :icon="group.icon" :to="group.to" :active="normalizeConsolePath(displayPath)===group.to" :collapsed="collapsed"/><AreaSidebarGroup v-else :group-key="group.key" :label="group.label" :icon="group.icon" :items="group.items" :open-groups="openGroups" :collapsed="collapsed" @toggle="toggleGroup"/></template></template>
+    <template #navigation="{collapsed}"><template v-for="item in menuLinks"><ConsoleSidebarLink v-if="'to' in item" :key="item.to" :label="item.label" :icon="item.icon" :to="item.to" :active="normalizeConsolePath(menuPath)===item.to" :collapsed="collapsed"/></template><template v-for="group in menuGroups" :key="group.key"><ConsoleSidebarLink v-if="group.to" :label="group.label" :icon="group.icon" :to="group.to" :active="normalizeConsolePath(menuPath)===group.to" :collapsed="collapsed"/><AreaSidebarGroup v-else :group-key="group.key" :label="group.label" :icon="group.icon" :items="group.items" :open-groups="openGroups" :collapsed="collapsed" @toggle="toggleGroup"/></template></template>
     <slot/>
   </ConsoleFrame>
   <div v-else class="mx-auto max-w-xl px-5 py-20">

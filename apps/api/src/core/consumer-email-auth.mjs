@@ -15,6 +15,17 @@ const receipt=()=>({accepted:true,retryAfterSeconds:60});
 const invalidCode=()=>fail('EMAIL_CODE_INVALID','邮箱验证码错误、已失效或已使用',400);
 const invalidPassword=()=>fail('PASSWORD_INVALID','请输入当前账号的正确密码后绑定邮箱',400);
 const unavailable=()=>fail('EMAIL_AUTH_UNAVAILABLE','邮箱验证服务暂不可用，请稍后重试',503);
+function maskRecipient(address){
+ const [local,domain]=address.split('@'),labels=domain.split('.');
+ const mask=value=>(value.length>1&&/^[a-z0-9]/.test(value)?value[0]:'')+'***';
+ return mask(local)+'@'+mask(labels[0])+'.'+labels.at(-1);
+}
+function deliveryFailure(error){
+ // A transport timeout can happen after the relay has accepted the message.
+ const rejected=['EMAIL_SEND_REJECTED','PRIVATE_NETWORK_REJECTED','EMAIL_CONFIG_CONFLICT'];
+ if(rejected.includes(error?.code)||rejected.includes(error?.message))return 'FAILED';
+ return Number.isInteger(error?.responseCode)&&error.responseCode>=500&&error.responseCode<600?'FAILED':'UNKNOWN';
+}
 
 // Reserve the idempotency key and all quotas together, before contacting SMTP.
 // A failed or ambiguous send cannot be redispatched by replaying its requestId.
@@ -71,8 +82,11 @@ export class ConsumerEmailAuth {
   if(![s?.tenantId,s?.applicationKey,s?.userId,s?.token].every(v=>typeof v==='string'&&v.length))fail('UNAUTHENTICATED','请重新登录后绑定邮箱',401);
   await this.profiles.authorize(s,db,lock);
  }
- ready(){
-  if(!this.transport.configured)fail('EMAIL_AUTH_NOT_READY','本站尚未配置邮件发送服务，请联系管理员',503);
+ async sender(s,required=true){
+  // Resolve per request. A shared service must never retain another site's sender.
+  const transport=this.transport.transportFor?await this.transport.transportFor(s):this.transport;
+  if(required&&!transport.configured)fail('EMAIL_AUTH_NOT_READY','本站尚未配置邮件发送服务，请联系管理员',503);
+  return transport;
  }
  async run(script,keys,...args){
   try{return await this.redis.eval(script,keys.length,...keys,...args)}catch{unavailable()}
@@ -100,11 +114,13 @@ export class ConsumerEmailAuth {
    try{address=email.parse(this.secrets.decrypt(aad(s,row.subjectHash),row.identityCipher).email)}catch{unavailable()}
    if((await this.context(s,address)).subjectHash!==row.subjectHash)unavailable();
   }
+  const sender=await this.sender(s,false);
   await this.authorize(s);
-  return{email:address,enabled:this.transport.configured};
+  return{email:address,enabled:sender.configured};
  }
  async send(s,body,ip){
-  await this.authorize(s);this.ready();
+  await this.authorize(s);
+  const sender=await this.sender(s);
   const parsed=sendInput.safeParse(body);
   if(!parsed.success)fail('EMAIL_AUTH_INPUT','请检查邮箱地址和请求编号',400);
   const {email:address,requestId}=parsed.data;
@@ -121,18 +137,17 @@ export class ConsumerEmailAuth {
   if(result==='limited')fail('EMAIL_RATE_LIMITED','邮箱验证码发送过于频繁，请稍后重试',429);
   if(result!=='send')unavailable();
   await this.authorize(s);
-  try{await this.transport.send({email:address,code})}
-  catch{
-   await this.audit(this.db,s,ctx,'send',{requestId,accepted:false});
-   fail('EMAIL_SEND_FAILED','邮件发送未确认，请稍后重新获取验证码',503);
-  }
-  await this.audit(this.db,s,ctx,'send',{requestId,accepted:true});
+  let status='ACCEPTED';
+  try{await sender.send({email:address,code})}
+  catch(error){status=deliveryFailure(error)}
+  await this.audit(this.db,s,ctx,'send',{requestId,recipientMasked:maskRecipient(address),status,accepted:status==='ACCEPTED'});
+  if(status!=='ACCEPTED')fail('EMAIL_SEND_FAILED',status==='FAILED'?'邮件发送失败，请联系管理员检查配置':'邮件发送未确认，请稍后重新获取验证码',503);
   const active=JSON.stringify({requestId,ready:true,attempts:0,digest:digest('code',session,subjectHash,code)});
   if(await this.run(activate,[request,challenge],payload,pending,active)!==1)invalidCode();
   return receipt();
  }
  async bindEmail(s,body){
-  await this.authorize(s);this.ready();
+  await this.authorize(s);await this.sender(s);
   const parsed=bindInput.safeParse(body);
   if(!parsed.success)fail('EMAIL_AUTH_INPUT','请检查邮箱地址、六位验证码和当前密码',400);
   const {email:address,code,password}=parsed.data;

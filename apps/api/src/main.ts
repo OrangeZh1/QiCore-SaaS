@@ -14,9 +14,10 @@ import { Fault, fail } from './core/errors.mjs';
 import {requestContext,logFailure} from './core/diagnostics.mjs';
 import {application} from './applications/registry.mjs';
 import {TenantApplications} from './applications/service.mjs';
+import {publicApplicationCatalog} from './applications/public-catalog.mjs';
 import {ConsumerSmsAuth} from './core/consumer-sms-auth.mjs';
 import {ConsumerEmailAuth} from './core/consumer-email-auth.mjs';
-import {emailTransport} from './channels/email.mjs';
+import {TenantEmail} from './core/tenant-email.mjs';
 import {ConsumerAuth} from './core/consumer-auth.mjs';
 import {OfficialConsumerAuth} from './core/official-consumer-auth.mjs';
 import {TenantPackages} from './core/tenant-packages.mjs';
@@ -110,6 +111,7 @@ class Api {
       if(p.length===3&&p[2]==='customer-service')return res.json({data:await tenantConsumerSettings.publicCustomerService(req.query)});
       if(p.length===3&&p[2]==='member-levels')return res.json({data:await consumerMemberLevels.publicView(req.query)});
       if(p.length===3&&p[2]==='recharge-catalog')return res.json({data:await recharge.publicCatalog(req.query)});
+      if(p.length===3&&p[2]==='application-catalog')return res.json({data:await publicApplicationCatalog(req.query,tenantApplications,applicationRuntime)});
       if(p.length===4&&p[2]==='images'){return sendMaterialFile(req,res,await tenantDecoration.publicImage(req.query,p[3]));}
     }
     if(p[0]==='public'&&p[1]==='h5'&&method==='GET'){
@@ -316,6 +318,13 @@ class Api {
         else if(p.length===6&&method==='PUT')result=await tenantSubscriptions.save(s,p[2],p[4],p[5],req.body);
         else fail('NOT_FOUND','接口不存在',404);
       }
+      else if(p[1]==='tenants'&&p[3]==='email-settings'){
+        res.setHeader('Cache-Control','no-store, private');
+        if(p.length===4&&method==='GET')result=await tenantEmail.view(s,p[2],req.query);
+        else if(p.length===6&&p[5]==='logs'&&method==='GET')result=await tenantEmail.logs(s,p[2],p[4],req.query);
+        else if(p.length===5&&method==='PUT')result=await tenantEmail.save(s,p[2],p[4],req.body);
+        else fail('NOT_FOUND','接口不存在',404);
+      }
       else if(p[1]==='tenants'&&p[3]==='sms-settings'){
         if(p.length===4&&method==='GET')result=await tenantSms.view(s,p[2],req.query);
         else if(p.length===7&&p[5]==='notifications'&&method==='PUT')result=await tenantSms.saveNotification(s,p[2],p[4],p[6],req.body);
@@ -342,6 +351,7 @@ class Api {
         else if(p.length===5&&method==='PUT')result=await paymentClientPolicy.save(s,p[2],p[4],req.body);
         else fail('NOT_FOUND','接口不存在',404);
       }
+      else if(p[1]==='tenants'&&p[3]==='recharge'&&p.length===6&&p[5]==='enable-wallet'&&method==='POST')result=await recharge.enableWallet(s,p[2],p[4],req.body);
       else if(p[1]==='tenants'&&p[3]==='recharge'&&(p.length===5||p.length===4)){
         if(method==='GET')result=await recharge.config(s,p[2],p[4]);
         else if(method==='PUT')result=await recharge.saveConfig(s,p[2],p[4],req.body);
@@ -551,7 +561,8 @@ const tenantEntitlementLedger=new TenantRecords(db,'entitlementLedger','entitlem
 const tenantTransactions=new TenantRecords(db,'transactions','orders.read');
 const consumerAuth=new ConsumerAuth(db,redisClient,{phoneDigest:(tenantId,key,phone)=>tenantSms.digest(tenantId,key,phone)});
 const consumerSmsAuth=new ConsumerSmsAuth(db,redisClient,tenantSms);
-const consumerEmailAuth=new ConsumerEmailAuth(db,redisClient,storage.secrets,emailTransport());
+const tenantEmail=new TenantEmail(db,storage.secrets);
+const consumerEmailAuth=new ConsumerEmailAuth(db,redisClient,storage.secrets,tenantEmail);
 const officialConsumerAuth=new OfficialConsumerAuth(db,redisClient,tenantOfficialAccounts,tenantH5);
 const consumerProfiles=new ConsumerProfiles(db,storage);
 const consumerSessions=new ConsumerSessions(db);

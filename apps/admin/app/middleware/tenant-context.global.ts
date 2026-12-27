@@ -24,13 +24,17 @@ export default defineNuxtRouteMiddleware(async (to,from)=>{
   window.location.assign(href)
   return false
  }
- if(to.path==='/tenant/packages')return navigateTo({path:'/tenant/recharge',query:to.query,hash:to.hash},{replace:true,redirectCode:302})
  if(to.path==='/tenant/entitlements'||to.path==='/tenant/entitlement-ledger')return navigateTo({path:to.path.endsWith('/entitlements')?'/tenant/users':'/tenant/points-ledger',query:to.query,hash:to.hash},{replace:true,redirectCode:302})
  const legacy=nativeRoutes?.includes(to.path)?null:legacyTenantRoute(to.path),legacyId=legacy?.tenantId||''
  if(!legacy&&!isTenantPage(to.path)&&!nativeRoutes?.includes(to.path))throw createError({statusCode:404,statusMessage:'页面不存在'})
  const oldQuery=to.path==='/tenant'&&typeof to.query.tenant==='string'?to.query.tenant:''
  if(to.path==='/tenant'&&!oldQuery&&to.query.switch==='1')return
  const entryPath=legacy?.path||(oldQuery?'/tenant/applications':to.path),applicationEntry=/^\/tenant\/apps\/[^/]+$/.test(entryPath)
+ function checkRecharge(selected?:TenantEntryView['tenant']){
+  if((entryPath==='/tenant/recharge'||entryPath==='/tenant/packages')&&selected?.clientAccess?.builtInRecharge===false){
+   throw createError({statusCode:403,statusMessage:'当前应用已关闭内置充值'})
+  }
+ }
  const auth=useApi('tenant');if(!auth.session.value)await auth.restore();if(attempt!==sequence.value)return false;if(!auth.session.value)return navigateTo('/tenant/login',{replace:true})
  const context=useTenantContext(),account=auth.session.value
  const identity=(session:typeof account)=>JSON.stringify([session.id,session.csrfToken,session.delegated,session.tenantId])
@@ -62,7 +66,10 @@ export default defineNuxtRouteMiddleware(async (to,from)=>{
   // Reuse this document's server-verified state during hydration. Query-only UI
   // changes do not change its identity; data APIs continue to enforce permissions.
   const queryScope=(query:typeof to.query)=>JSON.stringify(Object.entries(query).filter(([key])=>!['tab','page','__qicore_menu'].includes(key)).sort(([a],[b])=>a.localeCompare(b)))
-  if(app.isHydrating&&app.payload.serverRendered||to.path===from?.path&&queryScope(to.query)===queryScope(from.query))return
+  if(app.isHydrating&&app.payload.serverRendered||to.path===from?.path&&queryScope(to.query)===queryScope(from.query)){
+   checkRecharge(site)
+   if(entryPath!=='/tenant/packages')return
+  }
  }
  let entry:TenantEntryView
  const reuseBrand=import.meta.client&&sameScope&&brand?.sessionKey===accountIdentity
@@ -85,6 +92,8 @@ export default defineNuxtRouteMiddleware(async (to,from)=>{
  if(entry.permissions&&auth.session.value)auth.session.value={...auth.session.value,permissionsByTenant:{...auth.session.value.permissionsByTenant,[id]:entry.permissions}}
  context.choose(entry.tenant);branding.tenantBrand.value=tenantBrand?{...tenantBrand,accountId:account.id,sessionKey:accountIdentity}:null
  if(entryPath!=='/tenant/applications'&&['tenant-disabled','tenant-expired','system-unavailable'].includes(entry.access))return navigateTo('/tenant/applications',{replace:true,redirectCode:302})
+ checkRecharge(entry.tenant)
+ if(entryPath==='/tenant/packages')return navigateTo({path:'/tenant/recharge',query:to.query,hash:to.hash},{replace:true,redirectCode:302})
  if(entryPath==='/tenant/applications'||applicationEntry){
   // Retired application status URLs are redirects only, including old bookmarks.
   const target=tenantLandingUrl(entry)||(applicationEntry?'/tenant/applications':null)

@@ -30,7 +30,7 @@ const modeOptions=[{value:'graphic',label:'图文'},{value:'image',label:'仅图
 <template><div class="block-content-panel">
 <section v-if="block.type==='assets'" class="content-section">
  <label class="content-switch"><span>与上方会员权益合并</span><USwitch :model-value="o.assetMergeMembership" :disabled="disabled||!canMergeMembership&&!o.assetMergeMembership" aria-label="与上方会员权益合并" @update:model-value="setO('assetMergeMembership',$event)"/></label>
- <p class="text-xs leading-5 text-muted">{{canMergeMembership?'合并为一张卡片，共用账户资产的背景与圆角。会员权益和充值入口分别显示；关闭即可恢复分开显示。':'将启用的会员权益组件放在账户资产正上方，即可合并显示。'}}</p>
+ <p class="text-xs leading-5 text-muted">{{canMergeMembership?'合并后共用账户资产的背景与圆角，会员权益和资产入口分别显示。关闭即可恢复分开显示。':'将启用的会员权益组件放在账户资产正上方，即可合并显示。'}}</p>
  <label class="content-switch"><span>显示标题</span><USwitch :model-value="o.assetTitle" :disabled="disabled" aria-label="显示资产标题" @update:model-value="setO('assetTitle',$event)"/></label>
  <template v-if="o.assetTitle"><UFormField label="标题"><ConsoleInput v-model="block.title" :maxlength="60" :disabled="disabled" placeholder="我的资产"/></UFormField><UFormField label="说明" hint="留空不显示"><ConsoleInput v-model="block.text" :maxlength="100" :disabled="disabled" placeholder="可填写简短的资产说明"/></UFormField></template>
  <h3>显示资产</h3>

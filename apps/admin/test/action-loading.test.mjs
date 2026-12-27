@@ -64,13 +64,13 @@ async function page(t,path,options={}){
   env.useUnsavedBeforeUnload=()=>{};
   const navigationTarget=vue.ref(null);env.useConsoleNavigation=()=>({target:navigationTarget,path:vue.computed(()=>navigationTarget.value?.path||routeState.path)});
   const menuExpansion={};new Function(...Object.keys(env),menuExpansionCode)(...Object.values({...env,require:()=>navigation,exports:menuExpansion}));env.useConsoleMenuExpansion=menuExpansion.useConsoleMenuExpansion;
-  env.useRouteTab=(fallback,values)=>vue.computed({get:()=>(typeof values==='function'?values():values).includes(routeState.query.tab)?routeState.query.tab:fallback,set:value=>routeState.query={...routeState.query,tab:value}});
+  env.useRouteTab=(fallback,values,key='tab')=>vue.computed({get:()=>(typeof values==='function'?values():values).includes(routeState.query[key])?routeState.query[key]:fallback,set:value=>routeState.query={...routeState.query,[key]:value}});
   if(options.asyncData)env.useAsyncData=options.asyncData;
   if(options.permissions)session.value.permissions=options.permissions;
   if(options.model)env.defineModel=()=>vue.ref(options.model);
   if(options.window)Object.assign(env.window,options.window);
   const code=ts.transpileModule(script,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-  const keys=['methods','needsSync','unifyWechat','current','dialogOpen','dialogAction','taskError','recovering','recoveryError','initialized','recover','refreshTask','runningAction','projects','uploadPrivateKey','refreshEntry','checkingLicense','checkLicense','enterTenant','entering','accountItems','enabled','tab','inspectOperation','checkOperation','executeOperation','operationPreview','operationError','operationChecking','operationExecuting','needsDiscard','hasDefaultMessages','callbackUrl','callbackLocal','open','keyFields','changeSubject','virtualTab','selectVirtualTab','goodsPanel','ordersPanel','refreshPage','generateMessageKey','copyMessageKey','copyingMessage','requestLeave','channel','state','detailAction','move','saving','custom','customBaseline','selectAsset','records','reading','loadRecords','saveCustom','persist','makePreview','previewInfo','previewLoading','previewAction','read','appAction','checkApplication','updateApplication','purchaseGrowthPerYuan','enabledConditions','targetId','deleteOpen','beforeUnload','applicationOptions','applicationBusy','applicationError','applicationLoadSource','loadApplications','userBusy','saving','frameworkOpen','historyOpen','repairOpen','repairTarget','inspectRepair','unavailableReason','filteredApplications','visibleApplications','beginUpdate','executing','resuming','resumeCloseout','applicationOpen','selectedApplication','inspectApplication','copy','copying','checkDomain','checking','domainResult','editCategory','saveCategory','categoryOpen','editorOpen','roleBusy','roleSearch','lookupRoles','guard','readonly','select','breadcrumbs','editor','openRules','saveRules','registrationGrowth','ruleError','rulesOpen','levelFilter','tagFilter','memberTarget','draft','mediaBusy','editorHtml','showPreview','previewHtml','publish','showHistory','showDraft','kind','refundAmount','refundAttempt','refundInfo','refundLookup','reason','actionError','closeAction','autoSelect','selectionAttempt','edit','close','logChannel','changeLogChannel','discard','closeNotification','closeSettings','openSettings','editOpen','openNotification','notificationForm','notificationSaving','notificationDirty','notificationError','saveNotification','cancelNotification','logs','logAction','loadLogs','logsError','checkResult','checkError','resetForm','sending','testPhone','testPurpose','sendTest','testResult','attempt','accessKeyId','secret','value','previewSrc','clear','branding','uploads','editForm','editError','useOriginal','saveEditor','askUpload','askPublish','start','query','confirmAction','uploadCount','publishCount','taskActive','blocked','refundOpen','refundBusy','refundReason','refundError','refundOrder','askRefund','submitRefund','catalog','catalogBusy','history','historyBusy','submitBusy','rowBusy','refreshRow','pending','appSecret','clearSecret','mismatch','secrets','provider','selectProvider','result','from','to','filterError','usagePage','setUsagePage','closeDetail','toggle','changeType','fields','imageBusy','editOpen','mutation','askDelete','deleteUsers','deleteError','chooseApplication','applicationKey','hasUsers','usersPage','prepareCleanup','cleanup','cleanupPreview','cleanupOpen','cleanupResult','cleanupError','showWork','previewTarget','src','loading','detail','detailBusy','detailSource','detailError','readDetail','openDetail','previewBusy','previewError','imageOpen','imageSrc','changeProtocol','changeModel','qualities','customAllowed','sizes','qualityChoice','backgroundChoice','checkAction','submit','latest','apiKey','clearKey','sizeChoice','width','height','changeSize','confirmOpen','testError','cancel','setFormat','addBackground','removeBackground','dirty','locked','retentionDays','uploadMb','askBatchDelete','deleteIds','deleteSource','q','openEditor','formVersion','confirmDelete','deleteVersion','modal','editing','sizeError','refreshing','selectScope','scopeError','money','percent','recent','returnLabel','switching','openSelector','previous','visibleTenants','search','navigating','leave','leaving','leaveError','viewScale','angle','pan','zoom','rotate','resetView','closeView','closeAutoFocus','contentMounted','afterLeave','openGroups','menuGroups','toggleGroup','revealActiveGroup','selectRow','selectAll','selectKind','selectGroup','setPage','setPageSize','upload','selected','kind','group','deleteRows','deleteFolder','dialog','dialogError','target','saveName','move','moveOpen','open','clearCache','confirm','ask','confirmOpen','preview','previewBusy','previewSource','previewError','times','form','formError','ready','commands','requestId','load','filter','reset','busy','loadAction','busyAction','action','active','check','data','checkErrors','checkMotion','page','rows','error','nickname','save','refresh','submit','demoLogin','logout','username','password','exportLogs','exporting','verify','download','askCreate','create','askDelete','remove','selected','deleteOpen','deleteError','askRestore','restoreDatabase','restorePlan','restoreConfirm','restoreStatus','pollRestore','listBusy','listAction'];
+  const keys=['availableChannels','notifications','emailState','changeLogPage','columns','enableWallet','virtualTabs','methods','needsSync','unifyWechat','current','dialogOpen','dialogAction','taskError','recovering','recoveryError','initialized','recover','refreshTask','runningAction','projects','uploadPrivateKey','refreshEntry','checkingLicense','checkLicense','enterTenant','entering','accountItems','enabled','tab','inspectOperation','checkOperation','executeOperation','operationPreview','operationError','operationChecking','operationExecuting','needsDiscard','hasDefaultMessages','callbackUrl','callbackLocal','open','keyFields','changeSubject','virtualTab','selectVirtualTab','goodsPanel','ordersPanel','refreshPage','generateMessageKey','copyMessageKey','copyingMessage','requestLeave','channel','state','detailAction','move','saving','custom','customBaseline','selectAsset','records','reading','loadRecords','saveCustom','persist','makePreview','previewInfo','previewLoading','previewAction','read','appAction','checkApplication','updateApplication','purchaseGrowthPerYuan','enabledConditions','targetId','deleteOpen','beforeUnload','applicationOptions','applicationBusy','applicationError','applicationLoadSource','loadApplications','userBusy','saving','frameworkOpen','historyOpen','repairOpen','repairTarget','inspectRepair','unavailableReason','filteredApplications','visibleApplications','beginUpdate','executing','resuming','resumeCloseout','applicationOpen','selectedApplication','inspectApplication','copy','copying','checkDomain','checking','domainResult','editCategory','saveCategory','categoryOpen','editorOpen','roleBusy','roleSearch','lookupRoles','guard','readonly','select','breadcrumbs','editor','openRules','saveRules','registrationGrowth','ruleError','rulesOpen','levelFilter','tagFilter','memberTarget','draft','mediaBusy','editorHtml','showPreview','previewHtml','publish','showHistory','showDraft','kind','refundAmount','refundAttempt','refundInfo','refundLookup','reason','actionError','closeAction','autoSelect','selectionAttempt','edit','close','logChannel','changeLogChannel','discard','closeNotification','closeSettings','openSettings','editOpen','openNotification','notificationForm','notificationSaving','notificationDirty','notificationError','saveNotification','cancelNotification','logs','logAction','loadLogs','logsError','checkResult','checkError','resetForm','sending','testPhone','testPurpose','sendTest','testResult','attempt','accessKeyId','secret','value','previewSrc','clear','branding','uploads','editForm','editError','useOriginal','saveEditor','askUpload','askPublish','start','query','confirmAction','uploadCount','publishCount','taskActive','blocked','refundOpen','refundBusy','refundReason','refundError','refundOrder','askRefund','submitRefund','catalog','catalogBusy','history','historyBusy','submitBusy','rowBusy','refreshRow','pending','appSecret','clearSecret','mismatch','secrets','provider','selectProvider','result','from','to','filterError','usagePage','setUsagePage','closeDetail','toggle','changeType','fields','imageBusy','editOpen','mutation','askDelete','deleteUsers','deleteError','chooseApplication','applicationKey','hasUsers','usersPage','prepareCleanup','cleanup','cleanupPreview','cleanupOpen','cleanupResult','cleanupError','showWork','previewTarget','src','loading','detail','detailBusy','detailSource','detailError','readDetail','openDetail','previewBusy','previewError','imageOpen','imageSrc','changeProtocol','changeModel','qualities','customAllowed','sizes','qualityChoice','backgroundChoice','checkAction','submit','latest','apiKey','clearKey','sizeChoice','width','height','changeSize','confirmOpen','testError','cancel','setFormat','addBackground','removeBackground','dirty','locked','retentionDays','uploadMb','askBatchDelete','deleteIds','deleteSource','q','openEditor','formVersion','confirmDelete','deleteVersion','modal','editing','sizeError','refreshing','selectScope','scopeError','money','percent','recent','returnLabel','switching','openSelector','previous','visibleTenants','search','navigating','leave','leaving','leaveError','viewScale','angle','pan','zoom','rotate','resetView','closeView','closeAutoFocus','contentMounted','afterLeave','openGroups','menuGroups','toggleGroup','revealActiveGroup','selectRow','selectAll','selectKind','selectGroup','setPage','setPageSize','upload','selected','kind','group','deleteRows','deleteFolder','dialog','dialogError','target','saveName','move','moveOpen','open','clearCache','confirm','ask','confirmOpen','preview','previewBusy','previewSource','previewError','times','form','formError','ready','commands','requestId','load','filter','reset','busy','loadAction','busyAction','action','active','check','data','checkErrors','checkMotion','page','rows','error','nickname','save','refresh','submit','demoLogin','logout','username','password','exportLogs','exporting','verify','download','askCreate','create','askDelete','remove','selected','deleteOpen','deleteError','askRestore','restoreDatabase','restorePlan','restoreConfirm','restoreStatus','pollRestore','listBusy','listAction'];
   const model=await new (Object.getPrototypeOf(async function(){}).constructor)(...Object.keys(env),code+'\nreturn {'+keys.map(k=>`${k}:typeof ${k}==='undefined'?undefined:${k}`).join(',')+'}')( ...Object.values(env));
   t.after(()=>{for(const stop of stops)stop()});return{...model,requests,routeState,canLeave:(to={fullPath:'/after'})=>routeGuards.map(guard=>guard(to)),canUpdate:()=>routeUpdateGuards.map(guard=>guard()),unmount:()=>stops.forEach(stop=>stop()),sessionRef:session,template:file.split('</script>')[1]};
 }
@@ -196,12 +196,166 @@ test('会员编号预览支持两位或三位，保存和刷新保留已分配�
  assert.equal(p.preview.value,'');
 });
 
+function messagePage(t,view,features,query={},key='demo'){
+ const site={id:'alpha',enabled:true,clientAccess:{key,features,permissions:['settings.read']}};
+ const tenantContext={tenantId:vue.ref('alpha'),current:vue.ref({accountId:'fixture',site})};
+ return page(t,'components/tenant/TenantMessages.vue',{tenantContext,props:{view},query,asyncData:()=>({data:vue.ref(null),error:vue.ref(null)})}).then(p=>({...p,tenantContext}));
+}
+
+test('通知设置区分短信和邮箱绑定，邮件状态只从本站配置读取，单一渠道失败不影响另一渠道',async t=>{
+ const p=await messagePage(t,'notifications',['consumers','sms']);
+ const sms={applicationKey:'demo',channels:[],notifications:[{label:'登录',typeLabel:'验证码',enabled:true}],canWrite:false};
+ const load=p.refresh();
+ assert.equal(p.busy.value,'refresh');assert.equal(p.requests.length,2);
+ assert.equal(p.requests[0].name,'/admin/tenants/alpha/sms-settings?applicationKey=demo');
+ assert.equal(p.requests[1].name,'/admin/tenants/alpha/email-settings?applicationKey=demo');
+ p.requests[0].resolve(sms);p.requests[1].reject(Error('unavailable'));await load;
+ assert.equal(p.busy.value,null);assert.match(p.error.value,/邮件配置读取失败/);
+ assert.deepEqual(p.notifications.value.map(x=>[x.channel,x.label,x.status]),[['短信','登录','已配置'],['邮件','邮箱绑定','状态未知']]);
+ const retry=p.refresh('retry');assert.equal(p.busy.value,'retry');assert.match(p.error.value,/读取失败/);
+ p.requests[2].resolve(sms);p.requests[3].resolve({...emailView,applicationKey:'demo'});await retry;
+ assert.equal(p.error.value,'');assert.equal(p.emailState.value.status,'已启用');
+ assert.deepEqual(Object.keys(p.emailState.value).sort(),['canWrite','status']);
+ assert.equal(p.notifications.value[1].type,'邮箱验证码');assert.match(p.template,/to="\/tenant\/email"/);
+ const stale=p.refresh();p.tenantContext.tenantId.value='beta';
+ p.requests[4].resolve(sms);p.requests[5].resolve({...emailView,applicationKey:'demo'});await stale;
+ assert.equal(p.emailState.value,null);assert.equal(p.notifications.value.length,0);
+});
+
+test('只有消费者权限时可读邮件场景与停用后的历史，只有短信权限时不发邮件请求',async t=>{
+ const single=await messagePage(t,'notifications',['consumers'],{},'system');
+ const refresh=single.refresh();assert.equal(single.requests.length,1);assert.match(single.requests[0].name,/email-settings\?applicationKey=system/);
+ single.requests[0].resolve({...emailView,enabled:false});await refresh;
+ assert.equal(single.notifications.value[0].status,'已停用');
+ const email=await messagePage(t,'logs',['consumers'],{channel:'sms'},'system');
+ assert.equal(email.logChannel.value,'email');const read=email.loadLogs('background');
+ assert.equal(email.requests[0].name,'/admin/tenants/alpha/email-settings/system/logs?page=1&pageSize=20');
+ email.requests[0].resolve({items:[],total:0,pageSize:20,page:1});await read;
+ const sms=await messagePage(t,'logs',['sms'],{channel:'email'});sms.changeLogChannel('email');
+ assert.equal(sms.logChannel.value,'sms');const header=sms.loadLogs('header');assert.equal(sms.logAction.value,'header');
+ assert.match(sms.requests[0].name,/sms-settings\/demo\/logs/);sms.requests[0].resolve({items:[],total:0,pageSize:20,page:1});await header;
+ const settings=await messagePage(t,'notifications',['sms']),load=settings.refresh();assert.equal(settings.requests.length,1);
+ assert.match(settings.requests[0].name,/sms-settings/);settings.requests[0].resolve({applicationKey:'demo',channels:[],notifications:[]});await load;
+ assert.equal(settings.emailState.value,null);
+});
+
+test('邮件发送记录只展示掩码与处理结果，切换渠道、重试及站点变更隔离迟到响应',async t=>{
+ const p=await messagePage(t,'logs',['consumers','subscriptions','sms']);
+ const first=p.loadLogs('refresh',2);assert.equal(p.logAction.value,'refresh');
+ p.changeLogChannel('email');assert.equal(p.logAction.value,'channel');assert.equal(p.requests[0].signal.aborted,true);
+ assert.equal(p.requests[1].name,'/admin/tenants/alpha/email-settings/demo/logs?page=1&pageSize=20');
+ assert.deepEqual(p.columns.value.map(x=>x.accessorKey),['recipientMasked','purposeLabel','status','message','createdAt']);
+ p.requests[0].resolve({items:[{id:'late'}]});await first;assert.equal(p.logs.value.items.length,0);assert.equal(p.logAction.value,'channel');
+ p.requests[1].reject(Error('fixture@example.com'));await setImmediate();assert.equal(p.logAction.value,null);
+ assert.doesNotMatch(p.logsError.value,/@/);assert.match(p.logsError.value,/读取失败/);
+ const retry=p.loadLogs('retry');assert.equal(p.logAction.value,'retry');assert.ok(p.logsError.value);
+ const items=['ACCEPTED','UNKNOWN','FAILED'].map((status,index)=>({id:String(index),createdAt:'2026-01-01T00:00:00Z',recipientMasked:index?'a***@b***.test':'fixture@example.com',status,message:index?'已处理':'123456',email:'fixture@example.com',code:'123456'}));
+ p.requests[2].resolve({items,page:1,pageSize:20,total:3});await retry;
+ assert.equal(p.logsError.value,'');assert.equal(p.logAction.value,null);
+ assert.equal(p.logs.value.items[1].recipientMasked,'a***@b***.test');assert.doesNotMatch(JSON.stringify(p.logs.value.items),/fixture@example|123456/);
+ p.changeLogChannel('wechat');assert.equal(p.logs.value.items.length,0);assert.match(p.requests[3].name,/subscription-settings\/demo\/logs/);
+ p.tenantContext.tenantId.value='beta';assert.equal(p.requests[3].signal.aborted,true);
+ p.requests[3].resolve({items});await setImmediate();assert.equal(p.logs.value.items.length,0);assert.equal(p.logAction.value,null);
+});
+
+const emailView={
+ applicationKey:'system',applications:[{key:'system',name:'系统'}],canWrite:true,version:3,updatedAt:null,
+ enabled:true,host:'smtp.example.com',port:465,user:'sender',from:'sender@example.com',hasPassword:true
+};
+const emailPage=(t,view=emailView,options={})=>page(t,'pages/tenant/email.vue',{
+ tenantId:'alpha',asyncData:()=>({data:vue.ref(structuredClone(view)),error:vue.ref(view?null:Error('读取失败'))}),...options
+});
+
+test('邮件配置使用当前站点和应用，保存、刷新、重试和切换的反馈互不串用',async t=>{
+ const p=await emailPage(t,null),endpoint='/admin/tenants/alpha/email-settings';
+ const retry=p.refresh('retry');assert.equal(p.busy.value,'retry');assert.equal(p.requests[0].name,endpoint);
+ await p.refresh();assert.equal(p.requests.length,1);
+ p.requests[0].resolve(emailView);await retry;assert.equal(p.busy.value,null);
+ p.form.value.from='another@example.com';
+ const save=p.save();assert.equal(p.busy.value,'save');assert.equal(p.locked.value,true);
+ assert.equal(p.requests[1].name,endpoint+'/system');assert.equal(p.requests[1].method,'PUT');
+ assert.deepEqual(p.requests[1].body,{version:3,enabled:true,host:'smtp.example.com',port:465,user:'sender',from:'another@example.com'});
+ await p.refresh();await p.save();assert.equal(p.requests.length,2);
+ p.requests[1].reject(Error('配置已更新'));await save;assert.equal(p.busy.value,null);assert.equal(p.dirty.value,true);
+ assert.equal(p.form.value.from,'another@example.com');assert.equal(p.error.value,'配置已更新');
+ await p.refresh();assert.equal(p.discard.open.value,true);assert.equal(p.requests.length,2);
+ p.discard.confirm();assert.equal(p.busy.value,'refresh');assert.equal(p.requests[2].name,endpoint+'?applicationKey=system');
+ p.requests[2].resolve({...emailView,version:4});await setImmediate();assert.equal(p.busy.value,null);
+ const change=p.refresh('application','demo');assert.equal(p.busy.value,'application');
+ assert.equal(p.requests[3].name,endpoint+'?applicationKey=demo');p.requests[3].resolve({...emailView,applicationKey:'demo',canWrite:false});
+ await change;assert.equal(p.locked.value,true);assert.equal(p.busy.value,null);
+ p.form.value.from='write@example.com';await p.save();assert.equal(p.requests.length,4);
+ assert.match(p.template,/:refreshing="busy==='refresh'"/);assert.match(p.template,/:saving="busy==='save'"/);
+ assert.match(p.template,/:loading="busy==='retry'"/);assert.match(p.template,/:loading="busy==='application'"/);
+});
+
+test('邮件服务器只接受域名和指定端口，替换登录信息需要密码，停用时可明确清除',async t=>{
+ const p=await emailPage(t);
+ for(const changes of [{host:'127.0.0.1'},{host:'smtp.local'},{host:'https://smtp.example.com'},{port:25}]){
+  Object.assign(p.form.value,changes);p.password.value='fixture';await p.save();assert.ok(p.error.value);p.cancel();
+ }
+ for(const changes of [{host:'other.example.com'},{port:587},{user:'other'}]){
+  Object.assign(p.form.value,changes);await p.save();assert.match(p.error.value,/重新填写密码/);p.cancel();
+ }
+ assert.equal(p.requests.length,0);
+ p.form.value.port=587;p.password.value='fixture';
+ const save=p.save();assert.equal(p.requests[0].body.password,'fixture');assert.equal(p.requests[0].body.clearPassword,undefined);
+ p.requests[0].resolve({...emailView,version:4,port:587});await save;
+ assert.equal(p.password.value,'');assert.equal(p.dirty.value,false);
+ p.clearSecret.value=true;await p.save();assert.equal(p.requests.length,1);
+ p.form.value.enabled=false;
+ const clear=p.save();assert.equal(p.requests[1].body.version,4);assert.equal(p.requests[1].body.clearPassword,true);assert.equal(p.requests[1].body.password,undefined);
+ p.requests[1].resolve({...emailView,version:5,port:587,enabled:false,hasPassword:false});await clear;
+ p.form.value.enabled=true;await p.save();assert.match(p.error.value,/填写邮件密码/);assert.equal(p.requests.length,2);
+});
+
+test('邮件配置离开时保护草稿，权限失效或组件销毁时不保留密码或接受迟到响应',async t=>{
+ const p=await emailPage(t);p.password.value='fixture';
+ const [decision]=p.canLeave();assert.equal(p.discard.open.value,true);p.discard.keep();assert.equal(await decision,false);
+ assert.equal(p.password.value,'fixture');
+ const denied=p.save();p.requests[0].reject(Object.assign(Error('无权限'),{status:403}));await denied;
+ assert.equal(p.form.value,null);assert.equal(p.password.value,'');assert.equal(p.locked.value,true);
+ const late=p.refresh('retry');p.unmount();assert.equal(p.requests[1].signal.aborted,true);
+ p.requests[1].resolve(emailView);await late;assert.equal(p.data.value,null);assert.equal(p.busy.value,null);
+});
+
+test('邮件密码不跟随服务器或身份变化，站点切换后旧响应失效',async t=>{
+ const tenantId=vue.ref('alpha'),p=await emailPage(t,emailView,{tenantContext:{tenantId}});
+ p.password.value='fixture';p.form.value.host='other.example.com';assert.equal(p.password.value,'');
+ p.password.value='replacement';const save=p.save();assert.equal(p.busy.value,'save');
+ tenantId.value='beta';assert.equal(p.password.value,'');assert.equal(p.form.value,null);
+ assert.equal(p.requests[0].signal.aborted,true);p.requests[0].resolve(emailView);await save;
+ assert.equal(p.data.value,null);assert.equal(p.busy.value,null);
+ const other=await emailPage(t);other.password.value='fixture';other.sessionRef.value=null;
+ assert.equal(other.password.value,'');assert.equal(other.data.value,null);
+});
+
 test('customer service settings keep save, refresh and failed retries independent and preserve edits',async t=>{
  const config={users:{prefix:'HY',digits:8,start:1,defaultAvatar:null},registration:{passwordLoginEnabled:true,smsLoginEnabled:false,showPolicies:false,autoRegister:true,appearance:authAppearance.consumerAuthAppearanceDefaults()},customerService:customerService.customerServiceDefaults()},value={siteName:'测试',applicationKey:'fixture',applications:[],canWrite:true,version:1,config,nextNumber:1};
  const p=await page(t,'components/tenant/TenantConsumerSettings.vue',{tenantId:'fixture',props:{section:'customerService'},asyncData:()=>({data:vue.ref(value),error:vue.ref(null)})});
  p.form.value.customerService.wechat='support';const save=p.save();assert.equal(p.busy.value,'save');assert.match(p.requests[0].name,/customerService$/);assert.equal(p.requests[0].body.config.wechat,'support');assert.equal(p.requests[0].body.config.users,undefined);p.requests[0].reject(Error('save failed'));await save;assert.equal(p.busy.value,null);assert.equal(p.form.value.customerService.wechat,'support');
  p.cancel();const refresh=p.refresh();assert.equal(p.busy.value,'refresh');p.requests[1].resolve(value);await refresh;assert.equal(p.busy.value,null);
  const retry=p.refresh('retry');assert.equal(p.busy.value,'retry');p.unmount();p.requests[2].resolve({...value,version:99});await retry;assert.equal(p.data.value.version,1);
+});
+
+test('关闭内置充值时可显式启用本站钱包，重复触发、失败与取消均不影响积分操作',async t=>{
+ const assets={points:{amount:20,version:1},balance:{amount:0,version:0}};
+ async function drawer(canWrite=true,builtInRecharge=false){
+  const p=await page(t,'components/tenant/ConsumerWallet.vue',{tenantId:'site',props:{applicationKey:'demo',endpoint:'/user/wallet',canWrite}});
+  const load=p.load();p.requests[0].resolve({assets,enabled:false,builtInRecharge});await load;return p;
+ }
+ for(const p of [await drawer(false),await drawer(true,true)]){await p.enableWallet();assert.equal(p.requests.length,1)}
+ const p=await drawer(),first=p.enableWallet();
+ assert.equal(p.action.value,'enable');assert.equal(p.reading.value,'');assert.equal(p.enabled.value,false);
+ assert.equal(p.requests[1].name,'/admin/tenants/site/recharge/demo/enable-wallet');assert.equal(p.requests[1].method,'POST');assert.deepEqual(p.requests[1].body,{});
+ await p.enableWallet();await p.save();assert.equal(p.requests.length,2);
+ p.requests[1].reject(Error('启用失败'));await first;assert.equal(p.action.value,'');assert.equal(p.enabled.value,false);
+ const retry=p.enableWallet();p.requests[2].resolve({applicationKey:'demo',enabled:true,version:2,created:false});await retry;
+ assert.equal(p.enabled.value,true);assert.equal(p.data.value.points.amount,20);assert.equal(p.action.value,'');
+ await p.enableWallet();assert.equal(p.requests.length,3);
+ const late=await drawer(),cancel=late.enableWallet();late.unmount();assert.equal(late.requests[1].signal.aborted,true);
+ late.requests[1].resolve({applicationKey:'demo',enabled:true,created:true,version:1});await cancel;assert.equal(late.enabled.value,false);assert.equal(late.action.value,'');
+ assert.match(p.template,/:loading="action==='enable'"/);assert.match(p.template,/:loading="action==='save'"/);
 });
 
 test('wallet adjustment waits for explicit activation and keeps delayed reads and writes independent',async t=>{
@@ -374,6 +528,16 @@ test('recharge tab and history changes keep the original draft until discard and
  p.routeState.query={};p.edit(row);const unchanged=p.canUpdate()[0];assert.equal(unchanged,undefined);assert.equal(p.editorOpen.value,false,'an unchanged editor also closes before its asset tab changes');
 });
 
+
+test('关闭内置充值后微信支付仍有配置与历史订单，但不进入充值商品管理',async t=>{
+ const access={key:'demo',features:['payments'],permissions:['settings.read'],builtInRecharge:false};
+ const tenantContext={tenantId:vue.ref('site'),current:vue.ref({site:{id:'site',clientAccess:access}})};
+ const view={applicationKey:'demo',applications:[],canReadVirtualOrders:true,canWrite:false,channels:[]};
+ const p=await page(t,'components/tenant/TenantPaymentSettings.vue',{tenantContext,props:{initialProvider:'wechat'},query:{tab:'goods'},asyncData:()=>({data:vue.ref(view),error:vue.ref(null)})});
+ assert.equal(p.virtualTab.value,'virtual');assert.deepEqual(p.virtualTabs.value.map(item=>item.value),['ordinary','virtual','orders']);
+ p.selectVirtualTab('goods');assert.equal(p.virtualTab.value,'virtual');
+ delete tenantContext.current.value.site.clientAccess.builtInRecharge;assert.equal(p.virtualTab.value,'goods');
+});
 
 test('WeChat tabs keep unsaved drafts and allow resaving a changed mini-program subject',async t=>{
  const ordinary={provider:'wechat',label:'微信支付',version:1,config:{enabled:true,apiVersion:'V3',mchId:'123456',appId:'wx1234567890abcdef'},hasSecrets:{},execution:{implemented:true,enabled:false}},virtual={provider:'wechat-virtual',label:'虚拟支付',version:1,config:{enabled:true,appId:'wx1234567890abcdef',offerId:'123',subjectType:'business',env:1},hasSecrets:{},execution:{implemented:true,enabled:false}},value={applicationKey:'app',applications:[],canWrite:true,canReadVirtualOrders:true,miniProgramAppId:'wx1234567890abcdef',miniProgramSubjectType:'personal',channels:[ordinary,virtual]};

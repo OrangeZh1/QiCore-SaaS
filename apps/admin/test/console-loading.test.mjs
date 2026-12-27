@@ -17,6 +17,7 @@ async function fixture(){
 test('navigation keeps feedback after Suspense resolves until the matching page enters',async()=>{
  const c=await fixture(),from=c.to('/tenant/workbench'),next=c.to('/tenant/users');
  c.beginConsoleNavigation(next,from);assert.equal(c.target.value.path,'/tenant/users');
+ assert.equal(c.target.value.sourcePath,from.path);assert.equal(next.meta.pageTransition.css,false);
  c.hooks['page:finish']();assert.ok(c.target.value,'old page completion cannot clear pending navigation');
  c.router.currentRoute.value=next;c.route.fullPath=next.fullPath;c.hooks['page:finish']({type:next.matched[0].components.default});assert.ok(c.target.value,'resolved data is not yet the visible page during out-in');
  await next.meta.pageTransition.onBeforeEnter({isConnected:false});assert.ok(c.target.value,'cached activation in a detached container is not visible');
@@ -30,6 +31,7 @@ test('late failures do not cancel a newer navigation, while cancellation and rea
  c.beginConsoleNavigation(first,from);c.beginConsoleNavigation(second,from);
  c.router.currentRoute.value=second;c.route.fullPath=second.fullPath;await first.meta.pageTransition.onBeforeEnter({isConnected:true});c.hooks['page:finish']({type:first.matched[0].components.default});assert.equal(c.target.value.path,second.path,'old page completion cannot clear feedback after the global route advances');
  assert.equal(second.meta.pageTransition.mode,'default','an interrupted pending page must not block mounting the replacement');
+ assert.equal(c.target.value?.sourcePath,from.path,'the original content is still visible while the second destination loads');
  c.hooks.after(first,from,{type:8});c.hooks.error(Error('late'),first);assert.equal(c.target.value.path,second.path);
  c.hooks.error(Error('network'),second);assert.ok(c.target.value.error);
  c.beginConsoleNavigation(first,from);assert.equal(c.target.value.error,'');c.hooks.after(first,from,{type:4});assert.equal(c.target.value,null);
