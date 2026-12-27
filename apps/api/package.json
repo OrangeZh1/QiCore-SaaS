@@ -24,6 +24,7 @@
     "file-type": "21.3.4",
     "ioredis": "5.7.0",
     "marked": "17.0.6",
+    "nodemailer": "11.4.0",
     "prisma": "6.19.3",
     "qiniu": "7.15.2",
     "qrcode": "1.5.4",

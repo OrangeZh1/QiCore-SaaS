@@ -15,6 +15,8 @@ import {requestContext,logFailure} from './core/diagnostics.mjs';
 import {application} from './applications/registry.mjs';
 import {TenantApplications} from './applications/service.mjs';
 import {ConsumerSmsAuth} from './core/consumer-sms-auth.mjs';
+import {ConsumerEmailAuth} from './core/consumer-email-auth.mjs';
+import {emailTransport} from './channels/email.mjs';
 import {ConsumerAuth} from './core/consumer-auth.mjs';
 import {OfficialConsumerAuth} from './core/official-consumer-auth.mjs';
 import {TenantPackages} from './core/tenant-packages.mjs';
@@ -434,11 +436,18 @@ class Api {
     if(applicationKey)application(applicationKey);
     if(p[0]==='apps')p.splice(0,2);
     const routeOwner=appRuntimes.find(app=>applicationKey?app.key===applicationKey:app.legacyRoutes);
-    if(!['session','phone','password','official-account','member-levels','growth-records','wallet','recharge','profile','subscriptions','sharing','decoration','orders'].includes(p[0])&&!routeOwner?.consumerPaths.includes(p[0]))fail('NOT_FOUND','接口不存在',404);
+    if(!['session','phone','email','password','official-account','member-levels','growth-records','wallet','recharge','profile','subscriptions','sharing','decoration','orders'].includes(p[0])&&!routeOwner?.consumerPaths.includes(p[0]))fail('NOT_FOUND','接口不存在',404);
     if(p[0]==='dev'&&p[1]==='session'&&method==='POST') result=await applicationRuntime(applicationKey).devSession(req.body||{});
     else {
       const s=await consumerSessions.read(req.headers.authorization?.replace(/^Bearer /,''),applicationKey);
       if(p[0]==='session'&&method==='DELETE'){await db.session.delete({where:{token:s.token}});result={loggedOut:true};}
+      else if(p[0]==='email'){
+        res.setHeader('Cache-Control','no-store, private');
+        if(p.length===1&&method==='GET')result=await consumerEmailAuth.binding(s);
+        else if(p.length===2&&p[1]==='send'&&method==='POST')result=await consumerEmailAuth.send(s,req.body,req.ip||req.socket.remoteAddress||'local');
+        else if(p.length===1&&method==='PUT')result=await consumerEmailAuth.bindEmail(s,req.body);
+        else fail('NOT_FOUND','接口不存在',404);
+      }
       else if(p[0]==='phone'&&p.length===1&&method==='GET')result=await consumerSmsAuth.binding(s);
       else if(p[0]==='phone'&&p[1]==='send'&&method==='POST')result=await consumerSmsAuth.send({...req.body,tenantId:s.tenantId,applicationKey:s.applicationKey,purpose:'bind'},req.ip||'local',s);
       else if(p[0]==='phone'&&p.length===1&&method==='PUT')result=await consumerSmsAuth.bindPhone(s,req.body);
@@ -542,6 +551,7 @@ const tenantEntitlementLedger=new TenantRecords(db,'entitlementLedger','entitlem
 const tenantTransactions=new TenantRecords(db,'transactions','orders.read');
 const consumerAuth=new ConsumerAuth(db,redisClient,{phoneDigest:(tenantId,key,phone)=>tenantSms.digest(tenantId,key,phone)});
 const consumerSmsAuth=new ConsumerSmsAuth(db,redisClient,tenantSms);
+const consumerEmailAuth=new ConsumerEmailAuth(db,redisClient,storage.secrets,emailTransport());
 const officialConsumerAuth=new OfficialConsumerAuth(db,redisClient,tenantOfficialAccounts,tenantH5);
 const consumerProfiles=new ConsumerProfiles(db,storage);
 const consumerSessions=new ConsumerSessions(db);
