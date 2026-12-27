@@ -8,14 +8,52 @@ import {isTenantPage,legacyTenantRoute} from '../app/utils/tenant-routes.ts';
 import {consoleTitle} from '../app/utils/console-title.ts';
 import {createRequire} from 'node:module';
 import {dirname,join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {effectScope} from 'vue';
 import {createRouter,createMemoryHistory,isNavigationFailure} from 'vue-router';
 
-test('installed routes hand off before legacy tenant parsing and preserve query and hash',async()=>{
- const source=(await readFile(new URL('../app/middleware/tenant-context.global.ts',import.meta.url),'utf8')).replaceAll('import.meta.client','true');
- const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,output={},moves=[];
- new Function('require','exports','defineNuxtRouteMiddleware','useTenantContext','navigateTo','window','useState','prepareConsoleMenuNavigation','useRuntimeConfig','useNuxtApp',code)(()=>({legacyTenantRoute:()=>{throw Error('Native route reached legacy parser')}}),output,fn=>fn,()=>({current:{value:{site:{consoleRoutes:[{path:'/tenant/example'}]}}}}),(path,options)=>moves.push({path,options}),{addEventListener(){}},()=>({value:0}),(portal,path)=>{assert.deepEqual([portal,path],['tenant','/tenant/example?tab=history#record']);return path},()=>({public:{}}),()=>({}));
- await output.default({path:'/tenant/example',fullPath:'/tenant/example?tab=history#record',query:{tab:'history'},hash:'#record'});
- assert.deepEqual(moves,[{path:'/tenant/example?tab=history#record',options:{external:true}}]);
+test('tenant handoff preserves the UI theme, query and hash until the next document takes over', async t => {
+  const source = (await readFile(new URL('../app/middleware/tenant-context.global.ts', import.meta.url), 'utf8'))
+    .replaceAll('import.meta.client', 'true');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const require = createRequire(import.meta.url);
+  const nuxt = createRequire(require.resolve('nuxt/package.json'));
+  const { useHead } = await import(pathToFileURL(nuxt.resolve('@unhead/vue')).href);
+  const scope = effectScope();
+  t.after(() => scope.stop());
+  const styles = new Set();
+  const head = {
+    push({ style: [{ id }] }) {
+      styles.add(id);
+      return { dispose: () => styles.delete(id) };
+    },
+  };
+  scope.run(() => useHead({ style: [{ id: 'nuxt-ui-colors' }] }, { head }));
+  assert.ok(styles.has('nuxt-ui-colors'));
+
+  const output = {}, moves = [];
+  const path = '/tenant/example', fullPath = path + '?tab=history#record';
+  const entry = { current: { value: { site: { consoleRoutes: [{ path }] } } } };
+  const location = { origin: 'https://example.test', assign: url => moves.push(url) };
+  const prepare = (portal, href) => {
+    assert.deepEqual([portal, href], ['tenant', fullPath]);
+    return path + '?tab=history&__qicore_menu=test#record';
+  };
+  // Nuxt's external navigateTo stops the outgoing scope before assigning the URL.
+  const navigateTo = href => { scope.stop(); location.assign(href); return false };
+  new Function('require', 'exports', 'defineNuxtRouteMiddleware', 'useTenantContext', 'navigateTo',
+    'window', 'useState', 'prepareConsoleMenuNavigation', 'useRuntimeConfig', 'useNuxtApp', outputText)(
+    () => ({ legacyTenantRoute: () => assert.fail('Native route reached legacy parser') }),
+    output, fn => fn, () => entry, navigateTo, { addEventListener() {}, location }, () => ({ value: 0 }),
+    prepare, () => ({ public: {} }), () => ({ $consoleDocumentNavigation: () => moves.push('handoff') }),
+  );
+  assert.equal(await output.default({ path, fullPath, query: { tab: 'history' }, hash: '#record' }), false);
+  assert.deepEqual(moves, ['handoff', path + '?tab=history&__qicore_menu=test#record']);
+  assert.ok(styles.has('nuxt-ui-colors'));
+  scope.stop();
+  assert.equal(styles.size, 0);
 });
 test('application navigation reuses existing groups, order and active-state markers',async()=>{
  const code=ts.transpileModule(await readFile(new URL('../app/utils/application-navigation.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,output={};

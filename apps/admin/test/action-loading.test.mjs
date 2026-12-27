@@ -175,6 +175,27 @@ test('direct ad-tab entry falls back to a visible error or application chooser u
 });
 
 
+test('会员编号预览支持两位或三位，保存和刷新保留已分配的序号',async t=>{
+ const config={users:{prefix:'',digits:3,start:1,defaultAvatar:null},registration:{appearance:authAppearance.consumerAuthAppearanceDefaults()}};
+ const value={applicationKey:'fixture',applications:[],canWrite:true,version:0,config,nextNumber:1};
+ const p=await page(t,'components/tenant/TenantConsumerSettings.vue',{tenantId:'fixture',props:{section:'users'},asyncData:()=>({data:vue.ref(value),error:vue.ref(null)})});
+ assert.match(p.template,/id="member-digits"[^>]*:min="2"[^>]*:max="12"[^>]*:step="1"/);
+ assert.equal(p.preview.value,'001');
+ p.form.value.users.digits=2;
+ assert.equal(p.preview.value,'01');
+ const save=p.save();
+ assert.equal(p.busy.value,'save');assert.equal(p.requests[0].body.config.digits,2);assert.equal(p.requests[0].body.config.prefix,'');
+ const saved={...value,version:1,config:{...config,users:{...config.users,digits:2}}};
+ p.requests[0].resolve(saved);await save;assert.equal(p.busy.value,null);
+ const refresh=p.refresh();assert.equal(p.busy.value,'refresh');
+ p.requests[1].resolve({...saved,nextNumber:100});await refresh;
+ assert.equal(p.busy.value,null);assert.equal(p.preview.value,'100');
+ Object.assign(p.form.value.users,{prefix:'HY',digits:8});
+ assert.equal(p.preview.value,'HY00000100');
+ p.form.value.users.digits=1;
+ assert.equal(p.preview.value,'');
+});
+
 test('customer service settings keep save, refresh and failed retries independent and preserve edits',async t=>{
  const config={users:{prefix:'HY',digits:8,start:1,defaultAvatar:null},registration:{passwordLoginEnabled:true,smsLoginEnabled:false,showPolicies:false,autoRegister:true,appearance:authAppearance.consumerAuthAppearanceDefaults()},customerService:customerService.customerServiceDefaults()},value={siteName:'测试',applicationKey:'fixture',applications:[],canWrite:true,version:1,config,nextNumber:1};
  const p=await page(t,'components/tenant/TenantConsumerSettings.vue',{tenantId:'fixture',props:{section:'customerService'},asyncData:()=>({data:vue.ref(value),error:vue.ref(null)})});

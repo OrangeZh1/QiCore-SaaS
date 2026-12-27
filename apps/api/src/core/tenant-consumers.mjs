@@ -15,6 +15,23 @@ const identifier=z.string().min(1).max(64).refine(value=>!/[\u0000-\u001f\u007f]
 const profileFields={phone:z.string().trim().max(32).refine(value=>!value||/^\+?[0-9][0-9 ()-]{5,30}$/.test(value),'须以数字或 + 开头，号码部分为 6–31 个数字、空格、括号或短横线，可留空').optional(),email:z.union([z.literal(''),z.email().max(254)]).optional(),gender:z.enum(['unknown','male','female']).optional(),enabled:z.boolean().optional(),password:z.string().min(6).max(128).optional(),nickname:z.string().trim().min(1).max(32).refine(value=>!/[\u0000-\u001f\u007f]/.test(value),'不能包含控制字符'),avatar:z.string().max(120000).nullable().default(null)};
 const userVersion=z.object({userId:identifier,version:z.number().int().nonnegative()}).strict();
 const parse=(schema,input)=>{const result=schema.safeParse(input);if(!result.success)fail('CONSUMER_INPUT_INVALID',formValidationMessage(result.error,{userId:'账号',nickname:'昵称'}));return result.data};
+async function assetAccess(db,tenantId,ctx){
+ const app=ctx.selected&&application(ctx.selected.key);
+ const read=ctx.permissions.includes('entitlements.read'),write=read&&ctx.permissions.includes('entitlements.write');
+ const walletEnabled=!!app?.payments&&read&&await db.rechargeSetting.count({where:{tenantId,applicationKey:app.key,version:{gt:0}}})>0;
+ // Membership adapters may use the public wallet for points. Only legacy
+ // adapters keep their original points until the site opts in to recharge.
+ const legacyPoints=app?.consumerAssets&&app.consumerAssets.pointsSource!=='wallet';
+ return{
+  walletAccess:!app?.payments?'unavailable':!read?'denied':legacyPoints&&!walletEnabled?'unavailable':'readable',
+  membershipAccess:!app?.consumerAssets?'unavailable':read?'readable':'denied',
+  walletEnabled,canManageWallet:!!app?.payments&&write,canManageAssets:!!app?.consumerAssets&&write
+ };
+}
+
+// Only the authorized asset providers may populate these fields.
+function consumerView({wallet,assets,membership,...profile}){return profile}
+
 export class TenantConsumers {
  constructor(db,storage=null){this.db=db;this.storage=storage;this.applications=new TenantApplications(db)}
  async context(db,s,tenantId,key){return this.applications.featureContext(db,s,tenantId,key,'consumers','consumers.read')}
@@ -22,10 +39,31 @@ export class TenantConsumers {
   const q=parse(query,input);await this.context(this.db,s,tenantId,q.applicationKey);
   const snapshot=await this.db.$transaction(async db=>{
    const ctx=await this.context(db,s,tenantId,q.applicationKey),result=ctx.selected?await application(ctx.selected.key).consumers.list(db,tenantId,q,ctx.permissions):{items:[],total:0,page:1,pageSize:q.pageSize};
-   if(ctx.selected){const summaries=await memberSummaries(db,tenantId,ctx.selected.key,result.items.map(r=>r.userId));result.items=result.items.map(row=>({...row,member:summaries.get(row.userId)||{growth:0,level:defaultMemberLevel(),tags:[]}}));result.memberOptions=await memberOptions(db,tenantId,ctx.selected.key);const avatar=(await readConsumerSettings(db,tenantId,ctx.selected.key)).config.users.defaultAvatar;result.items=result.items.map(row=>({...row,user:{...row.user,defaultAvatar:avatar}}))}
-   if(ctx.selected&&ctx.permissions.includes('entitlements.read')&&application(ctx.selected.key).consumerAssets){const balances=await application(ctx.selected.key).consumerAssets.summaries(db,tenantId,result.items.map(r=>r.userId));result.items=result.items.map(row=>({...row,assets:balances.get(row.userId),membership:balances.get(row.userId)?.membership||row.membership}))}
-   if(ctx.selected&&ctx.permissions.includes('entitlements.read')&&await db.rechargeSetting.count({where:{tenantId,applicationKey:ctx.selected.key}})){const accounts=await db.walletAccount.findMany({where:{tenantId,applicationKey:ctx.selected.key,userId:{in:result.items.map(r=>r.userId)}}});result.items=result.items.map(row=>({...row,wallet:{points:Number(accounts.find(a=>a.userId===row.userId&&a.asset==='points')?.amount||0),balanceCents:Number(accounts.find(a=>a.userId===row.userId&&a.asset==='balance')?.amount||0)}}))}
-   return{value:{...result,canManageAssets:ctx.permissions.includes('entitlements.read')&&ctx.permissions.includes('entitlements.write')&&!!ctx.selected&&!!application(ctx.selected.key).consumerAssets,applicationKey:ctx.selected?.key||null,applications:ctx.sources,canWrite:ctx.permissions.includes('consumers.write')},permissions:ctx.permissions};
+   const access=await assetAccess(db,tenantId,ctx);
+   if(ctx.selected){
+    const key=ctx.selected.key,ids=result.items.map(row=>row.userId);
+    const summaries=await memberSummaries(db,tenantId,key,ids);
+    result.memberOptions=await memberOptions(db,tenantId,key);
+    const avatar=(await readConsumerSettings(db,tenantId,key)).config.users.defaultAvatar;
+    const assets=access.membershipAccess==='readable'?await application(key).consumerAssets.summaries(db,tenantId,ids):null;
+    const wallets=new Map();
+    if(access.walletAccess==='readable'&&ids.length){
+     const accounts=await db.walletAccount.findMany({where:{tenantId,applicationKey:key,userId:{in:ids}},select:{userId:true,asset:true,amount:true}});
+     for(const account of accounts){
+      const amounts=wallets.get(account.userId)??{points:0,balanceCents:0};
+      if(account.asset==='points')amounts.points=Number(account.amount);
+      if(account.asset==='balance')amounts.balanceCents=Number(account.amount);
+      wallets.set(account.userId,amounts);
+     }
+    }
+    result.items=result.items.map(row=>{
+     const item={...consumerView(row),member:summaries.get(row.userId)||{growth:0,level:defaultMemberLevel(),tags:[]},user:{...row.user,defaultAvatar:avatar}};
+     if(assets){item.assets=assets.get(row.userId);item.membership=item.assets?.membership??row.membership}
+     if(access.walletAccess==='readable')item.wallet=wallets.get(row.userId)??{points:0,balanceCents:0};
+     return item;
+    });
+   }
+   return{value:{...result,...access,applicationKey:ctx.selected?.key||null,applications:ctx.sources,canWrite:ctx.permissions.includes('consumers.write')},permissions:ctx.permissions};
   },{isolationLevel:'RepeatableRead'});
   const current=await this.context(this.db,s,tenantId,snapshot.value.applicationKey||q.applicationKey);
   if(snapshot.permissions.some(permission=>!current.permissions.includes(permission)))fail('FORBIDDEN','用户查看权限已变更，请刷新',403);
@@ -33,7 +71,23 @@ export class TenantConsumers {
  }
  async detail(s,tenantId,key,userId){
   parse(identifier,userId);await this.context(this.db,s,tenantId,key);
-  const snapshot=await this.db.$transaction(async db=>{const ctx=await this.context(db,s,tenantId,key);if(!ctx.selected)fail('CONSUMER_INPUT_INVALID','请选择应用');const result=await application(ctx.selected.key).consumers.detail(db,tenantId,userId,ctx.permissions);if(!result)fail('NOT_FOUND','用户不存在',404);result.member=(await memberSummaries(db,tenantId,key,[userId])).get(userId)||{growth:0,level:defaultMemberLevel(),tags:[]};if(ctx.permissions.includes('entitlements.read')&&application(key).consumerAssets){result.assets=await application(key).consumerAssets.read(db,tenantId,userId);result.membership=result.assets.membership;if(await db.rechargeSetting.count({where:{tenantId,applicationKey:key}})){const wallet=await new Wallet(this.db).summary(db,{tenantId,applicationKey:key,userId});result.wallet={points:wallet.points.amount,balanceCents:wallet.balance.amount}}}return{value:{...result,application:ctx.selected},permissions:ctx.permissions}},{isolationLevel:'RepeatableRead'});
+  const snapshot=await this.db.$transaction(async db=>{
+   const ctx=await this.context(db,s,tenantId,key);
+   if(!ctx.selected||ctx.selected.key!==key)fail('CONSUMER_INPUT_INVALID','请选择应用');
+   const app=application(ctx.selected.key),profile=await app.consumers.detail(db,tenantId,userId,ctx.permissions);
+   if(!profile)fail('NOT_FOUND','用户不存在',404);
+   const result=consumerView(profile),access=await assetAccess(db,tenantId,ctx);
+   result.member=(await memberSummaries(db,tenantId,key,[userId])).get(userId)||{growth:0,level:defaultMemberLevel(),tags:[]};
+   if(access.membershipAccess==='readable'){
+    result.assets=await app.consumerAssets.read(db,tenantId,userId);
+    result.membership=result.assets.membership;
+   }
+   if(access.walletAccess==='readable'){
+    const wallet=await new Wallet(this.db).summary(db,{tenantId,applicationKey:key,userId});
+    result.wallet={points:wallet.points.amount,balanceCents:wallet.balance.amount};
+   }
+   return{value:{...result,...access,application:ctx.selected},permissions:ctx.permissions};
+  },{isolationLevel:'RepeatableRead'});
   const current=await this.context(this.db,s,tenantId,key);if(snapshot.permissions.some(permission=>!current.permissions.includes(permission)))fail('FORBIDDEN','用户查看权限已变更，请刷新',403);
   snapshot.value.user.defaultAvatar=(await readConsumerSettings(this.db,tenantId,key)).config.users.defaultAvatar;return snapshot.value;
  }

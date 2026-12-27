@@ -13,9 +13,16 @@ export default defineNuxtRouteMiddleware(async (to,from)=>{
  // Component leave guards have already accepted this navigation. Hand installed
  // application routes to their server renderer before legacy tenant-ID parsing.
  if(import.meta.client&&(outsideApplication||!nativeRoutes&&useTenantContext().current.value?.site.consoleRoutes?.some(route=>route.path===to.path))){
+  const href=prepareConsoleMenuNavigation('tenant',to.fullPath)
+  const destination=new URL(href,window.location.origin)
+  if(destination.origin!==window.location.origin||destination.pathname!==to.path)return false
   window.addEventListener('beforeunload',event=>event.stopImmediatePropagation(),{capture:true,once:true})
   useNuxtApp().$consoleDocumentNavigation?.()
-  return navigateTo(prepareConsoleMenuNavigation('tenant',to.fullPath),{external:true})
+  // An external navigateTo stops Nuxt's scope immediately. Unhead 3.5 then
+  // removes the palette while the incoming document is still being fetched.
+  if(useNuxtApp().isHydrating)return navigateTo(href,{external:true})
+  window.location.assign(href)
+  return false
  }
  if(to.path==='/tenant/packages')return navigateTo({path:'/tenant/recharge',query:to.query,hash:to.hash},{replace:true,redirectCode:302})
  if(to.path==='/tenant/entitlements'||to.path==='/tenant/entitlement-ledger')return navigateTo({path:to.path.endsWith('/entitlements')?'/tenant/users':'/tenant/points-ledger',query:to.query,hash:to.hash},{replace:true,redirectCode:302})

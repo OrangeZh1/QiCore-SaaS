@@ -27,7 +27,11 @@ const initial=await useAsyncData<View>('consumer-settings:'+props.section+':'+au
 const data=ref<View|null>(initial.data.value??null),form=ref<Config|null>(data.value?.config?copyConfig(data.value.config):null),baseline=ref(JSON.stringify(form.value)),applicationKey=ref(data.value?.applicationKey||''),busy=ref<'refresh'|'save'|'retry'|'switch'|null>(null),uploads=ref(0),error=ref(initial.error.value?.message||'')
 const dirty=computed(()=>!!form.value&&JSON.stringify(form.value)!==baseline.value),locked=computed(()=>!!busy.value||uploads.value>0||!data.value?.canWrite)
 const discard=useDiscardChanges(()=>!!busy.value||uploads.value>0),lifetime=new AbortController();let disposed=false
-const preview=computed(()=>form.value?form.value.users.prefix+String(Math.max(data.value?.nextNumber||1,Number(form.value.users.start)||1)).padStart(Math.min(12,Math.max(4,Number(form.value.users.digits)||4)),'0'):'')
+const preview=computed(()=>{
+ const users=form.value?.users
+ if(!users||!Number.isInteger(users.digits)||users.digits<2||users.digits>12)return ''
+ return users.prefix+String(Math.max(data.value?.nextNumber||1,Number(users.start)||1)).padStart(users.digits,'0')
+})
 function fill(value:View){data.value=value;applicationKey.value=value.applicationKey||'';form.value=value.config?copyConfig(value.config):null;baseline.value=JSON.stringify(form.value);discard.keep()}
 function cancel(){if(busy.value||uploads.value)return;form.value=JSON.parse(baseline.value);discard.keep();error.value=''}
 async function refresh(source:'refresh'|'retry'|'switch'='refresh',key=applicationKey.value){
@@ -57,9 +61,9 @@ onBeforeUnmount(()=>{disposed=true;lifetime.abort();busy.value=null})
   </div>
   <div v-else-if="section==='users'" class="space-y-6 p-5 sm:p-7">
    <h2 class="text-sm font-semibold">会员编号</h2>
-   <ConsoleSettingsField label="生成方式"><p class="text-sm">前缀 + 递增数字</p><p class="mt-2 text-xs text-muted">会员编号独立于登录账号，只为新用户生成；已有账号和编号保持不变。</p></ConsoleSettingsField>
-   <ConsoleSettingsField label="编号前缀" input-id="member-prefix"><ConsoleInput id="member-prefix" v-model="form.users.prefix" pattern="[A-Za-z]{0,12}" :maxlength="12" :disabled="locked" placeholder="例如 HY，可留空"/><p class="mt-2 text-xs text-muted">最多 12 位英文字母，留空使用纯数字编号。</p></ConsoleSettingsField>
-   <ConsoleSettingsField label="数字位数" input-id="member-digits"><ConsoleInput id="member-digits" v-model.number="form.users.digits" type="number" :min="4" :max="12" :step="1" required :disabled="locked"/><p class="mt-2 text-xs text-muted">不足位数补零；序号超出设定位数时自动保留完整数字。</p></ConsoleSettingsField>
+   <ConsoleSettingsField label="生成方式"><p class="text-sm">{{ form.users.prefix ? '前缀 + 递增数字' : '递增数字' }}</p><p class="mt-2 text-xs text-muted">会员编号独立于登录账号，只为新用户生成。已有账号和编号保持不变。</p></ConsoleSettingsField>
+   <ConsoleSettingsField label="编号前缀" input-id="member-prefix"><ConsoleInput id="member-prefix" v-model="form.users.prefix" pattern="[A-Za-z]{0,12}" :maxlength="12" :disabled="locked" placeholder="可留空"/><p class="mt-2 text-xs text-muted">最多 12 位英文字母，留空使用纯数字编号。</p></ConsoleSettingsField>
+   <ConsoleSettingsField label="数字位数" input-id="member-digits"><ConsoleInput id="member-digits" v-model.number="form.users.digits" type="number" :min="2" :max="12" :step="1" required :disabled="locked"/><p class="mt-2 text-xs text-muted">可设 2–12 位，不足时补零，超出时保留完整数字。</p></ConsoleSettingsField>
    <ConsoleSettingsField label="起始序号" input-id="member-start"><ConsoleInput id="member-start" v-model.number="form.users.start" type="number" :min="1" :max="999999999" :step="1" required :disabled="locked"/><p class="mt-2 text-xs text-muted">可提高后续编号的起点，已使用序号不会回退或重复分配。</p></ConsoleSettingsField>
    <ConsoleSettingsField label="编号预览"><p class="break-all text-sm font-medium tabular-nums">{{preview}}</p><p class="mt-2 text-xs text-muted">按当前规则预览，实际编号以新建用户时分配为准。</p></ConsoleSettingsField>
    <div class="border-t border-default pt-6"><h2 class="mb-6 text-sm font-semibold">用户头像</h2><ConsoleSettingsField label="默认头像"><AccountImageInput v-model="form.users.defaultAvatar" label="用户默认头像" portal="tenant" :endpoint="'/admin/tenants/'+encodeURIComponent(tenantId)+'/materials/shared'" :image-size="256" :fallback="site?.tenant.defaultAvatar||'/brand/admin-avatar.png'" :disabled="locked" @busy="uploads+=$event?1:-1"/><p class="mt-2 text-xs text-muted">用于未设置头像的用户，不覆盖用户自己上传的头像；移除后沿用站点默认头像。</p></ConsoleSettingsField></div>

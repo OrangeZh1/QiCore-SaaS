@@ -14,13 +14,17 @@ test('shared application page paths dispatch only through the authenticated tena
  let path='/tenant/orders';
  let selected='a',session={id:'account',role:'tenant',tenantIds:['a','b']},revoked=false,ambiguous=false,renderFailure=false,systemOnly=false;
  const exports={};
- new Function('require','exports','defineEventHandler','getRequestURL','getRequestHeader','getCookie','useRuntimeConfig','$fetch','createError','sendRedirect','setHeader',code)(
+ new Function('require','exports','defineEventHandler','getRequestURL','getRequestHeader','getCookie','useRuntimeConfig','$fetch','createError','sendRedirect','setHeader','proxyRequest',code)(
   name=>name.includes('console-render-context')?renderContext:({installedWebApplications:async()=>apps,applicationRenderer:async app=>request=>{assert.equal(request[renderContext.consoleRenderContext].applicationKey,app.applicationKey==='*'?'system':app.applicationKey||app.key);assert.equal(request[renderContext.consoleRenderContext].session,session);if(renderFailure)throw Error('renderer failed');rendered.push(app.key)}}),exports,fn=>fn,
-  ()=>new URL('https://example.test'+path),()=>'',()=>JSON.stringify({accountId:'account',tenantId:selected}),()=>({apiInternalBase:'http://host/api/v1'}),
+  (_event,options)=>{assert.equal(options.xForwardedHost,false);assert.equal(options.xForwardedProto,false);return new URL('http://localhost:4100'+path)},()=>'',()=>JSON.stringify({accountId:'account',tenantId:selected}),()=>({apiInternalBase:'http://host/api/v1'}),
   async(url,options)=>{if(url.endsWith('/auth/me'))return{data:session};if(systemOnly)return{data:{applications:[],tenant:{consoleRoutes:revoked?[]:[{path:'/tenant/system-tools',pluginKey:'global-tools',applicationKey:'system'}]}}};const key=options.query.tenantId==='a'?'alpha-app':'beta-app';return{data:{applications:(ambiguous?apps:[{key}]).map(app=>({key:app.key,state:revoked?'expired':'available',consoleRoutes:[{path:'/tenant/orders'},{path:'/tenant/workbench'},...app.key==='alpha-app'?[{path:'/tenant/export',pluginKey:'export-plugin'}]:[]]}))}}},
-  value=>Object.assign(Error(value.statusMessage||'request rejected'),value),(_event,path)=>({redirect:path}),()=>{});
+  value=>Object.assign(Error(value.statusMessage||'request rejected'),value),(_event,path)=>({redirect:path}),()=>{},(_event,target,options)=>({target,headers:options.headers}));
  const event={method:'GET',node:{req:{},res:{}}};
  await exports.default(event);selected='b';await exports.default(event);assert.deepEqual(rendered,['alpha-app','beta-app']);
+ apps[1].adminOrigin='http://127.0.0.1:4200';
+ const preview=await exports.default({...event,path:path+'?tab=history'});
+ assert.deepEqual(preview,{target:'http://127.0.0.1:4200/tenant/orders?tab=history',headers:{'x-forwarded-host':'localhost:4100','x-forwarded-proto':'http'}});
+ delete apps[1].adminOrigin;
  assert.equal(event.node.req[renderContext.consoleRenderContext],undefined,'request handoff is removed after rendering');
  renderFailure=true;await assert.rejects(exports.default(event),/renderer failed/);assert.equal(event.node.req[renderContext.consoleRenderContext],undefined);renderFailure=false;
  revoked=true;await assert.rejects(exports.default(event),error=>error.statusCode===403);revoked=false;

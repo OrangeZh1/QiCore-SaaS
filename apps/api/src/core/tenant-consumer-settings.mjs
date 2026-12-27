@@ -7,8 +7,8 @@ import {fail} from './errors.mjs';
 import {consumerAuthAppearanceDefaults} from './consumer-auth-appearance.mjs';
 import {customerServiceDefaults} from './customer-service.mjs';
 
-export const consumerSettingDefaults=()=>({users:{prefix:'HY',digits:8,start:1,defaultAvatar:null},registration:{passwordLoginEnabled:true,smsLoginEnabled:false,showPolicies:false,autoRegister:true,appearance:consumerAuthAppearanceDefaults()}});
-const users=z.object({prefix:z.string().trim().regex(/^[A-Za-z]{0,12}$/,'只能包含英文字母，最多 12 个字符，可留空'),digits:z.number().int().min(4).max(12),start:z.number().int().min(1).max(999999999),defaultAvatar:z.string().max(120000).nullable()}).strict();
+export const consumerSettingDefaults=()=>({users:{prefix:'',digits:3,start:1,defaultAvatar:null},registration:{passwordLoginEnabled:true,smsLoginEnabled:false,showPolicies:false,autoRegister:true,appearance:consumerAuthAppearanceDefaults()}});
+const users=z.object({prefix:z.string().trim().regex(/^[A-Za-z]{0,12}$/,'只能包含英文字母，最多 12 个字符，可留空'),digits:z.number().int().min(2).max(12),start:z.number().int().min(1).max(999999999),defaultAvatar:z.string().max(120000).nullable()}).strict();
 const copy=max=>z.string().trim().max(max).refine(value=>!/[<>\u0000-\u001f\u007f]/.test(value),'不能包含尖括号或控制字符');
 const customerImage=z.string().max(120000).refine(v=>/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v)||/^https:\/\//.test(v)||/^\/api\/v1\/public\/site-assets\/[a-f0-9-]{36}$/.test(v),'须选择已上传的图片').nullable().default(null);
 export const customerServiceSchema=z.object({avatar:customerImage,qrCode:customerImage,miniMode:z.enum(['page','official']),phone:z.string().trim().max(30).refine(value=>!value||/^\+?\d{5,20}$/.test(value.replace(/[ -]/g,'')),'去除空格与短横线后须为 5–20 位数字，可带开头的 +，可留空'),wechat:copy(64),description:z.string().trim().max(1000).refine(value=>!/[<>\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value),'不能包含尖括号或非换行控制字符')}).strict();

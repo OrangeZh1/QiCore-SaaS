@@ -3,6 +3,7 @@ import * as registry from './registry.mjs';
 import * as profiles from './consumer-profiles.mjs';
 import * as errors from '../core/errors.mjs';
 import * as finance from '../core/financial-records.mjs';
+import * as records from './framework-records.mjs';
 import * as decoration from '../core/decoration-contract.mjs';
 import * as wallet from '../core/wallet.mjs';
 import * as images from '../core/account-image.mjs';
@@ -16,13 +17,14 @@ import {validateDecoration} from '../core/tenant-decoration.mjs';
 import {currentDecorationState} from '../core/decoration-state.mjs';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
-const api=Object.freeze({...applications,...registry,...profiles,...errors,...finance,...decoration,...wallet,...images,...growth,...consumers,...members,...benefits,...transactions,...providers,validateDecoration,currentDecorationState});
+const api=Object.freeze({...applications,...registry,...profiles,...errors,...finance,...records,...decoration,...wallet,...images,...growth,...consumers,...members,...benefits,...transactions,...providers,validateDecoration,currentDecorationState});
 
 // Borrow the exact host modules: licensing WeakMaps, transaction helpers and
 // payment/asset rules must never be copied into an independently loaded app.
 export const serverSdk=Object.freeze({version:1,apiVersion:'1.0',api,modules:Object.freeze({
  'applications/service.mjs':applications,'applications/registry.mjs':registry,
  'applications/consumer-profiles.mjs':profiles,'core/errors.mjs':errors,
+ 'applications/framework-records.mjs':records,
  'core/financial-records.mjs':finance,'core/decoration-contract.mjs':decoration,
  'core/wallet.mjs':wallet,'core/account-image.mjs':images,
  'core/member-purchase-growth.mjs':growth,'core/consumer-lifecycle.mjs':consumers,

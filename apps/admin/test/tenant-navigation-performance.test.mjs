@@ -26,7 +26,7 @@ async function fixture({hydrating=false,nativeRoutes,brandCurrent=false}={}){
  if(brandCurrent)branding.tenantBrand.value.sessionKey=JSON.stringify(['user','first',undefined,undefined]);
  const output={};
  new Function('require','exports','defineNuxtRouteMiddleware','useTenantContext','useApi','useSiteBranding','useNuxtApp','useState','navigateTo','createError','window','useRuntimeConfig','prepareConsoleMenuNavigation','useAsyncData',code)(
-  name=>name.includes('tenant-entry')?{tenantLandingUrl,rememberedTenant}:{isTenantPage,legacyTenantRoute},output,fn=>fn,()=>context,()=>auth,()=>branding,()=>({isHydrating:hydrating,payload:{serverRendered:true}}),()=>sequence,(...args)=>{moves.push(args);return args[0]},value=>Object.assign(Error(value.statusMessage),value),{addEventListener(){}},()=>({public:{nativeApplication:nativeRoutes?{routes:nativeRoutes}:undefined}}),(_portal,path)=>path,async(_key,handler)=>({data:{value:await handler(null,{})},error:{value:null}}));
+  name=>name.includes('tenant-entry')?{tenantLandingUrl,rememberedTenant}:{isTenantPage,legacyTenantRoute},output,fn=>fn,()=>context,()=>auth,()=>branding,()=>({isHydrating:hydrating,payload:{serverRendered:true}}),()=>sequence,(...args)=>{moves.push(args);return args[0]},value=>Object.assign(Error(value.statusMessage),value),{addEventListener(){},location:{origin:'https://example.test',assign:path=>moves.push([path,'document'])}},()=>({public:{nativeApplication:nativeRoutes?{routes:nativeRoutes}:undefined}}),(_portal,path)=>path,async(_key,handler)=>({data:{value:await handler(null,{})},error:{value:null}}));
  const route=(path='/tenant/decoration-editor',query={})=>({path,query,hash:'',fullPath:path});
  const resolve=(offset=0,extra={})=>{requests[offset].resolve({tenant:site,tenants:[site],access:'choose-application',permissions:['settings.read'],...extra});if(requests[offset+1]?.path.endsWith('/branding'))requests[offset+1].resolve({tenantId:'site'})};
  return{run:output.default,context,branding,auth,requests,moves,route,resolve,site};
@@ -72,8 +72,8 @@ test('a new session for the same account cannot reuse the old branding scope',as
 
 test('application-to-host handoff skips the departing document\'s redundant initialization',async()=>{
  const c=await fixture({nativeRoutes:['/tenant/app-workbench']});
- await c.run(c.route('/tenant/users'),c.route('/tenant/app-workbench'));
- assert.equal(c.requests.length,0);assert.deepEqual(c.moves,[['/tenant/users',{external:true}]]);
+ assert.equal(await c.run(c.route('/tenant/users'),c.route('/tenant/app-workbench')),false);
+ assert.equal(c.requests.length,0);assert.deepEqual(c.moves,[['/tenant/users','document']]);
  const internal=c.run(c.route('/tenant/app-workbench'),c.route('/tenant/app-other'));assert.equal(c.requests.length,2);c.resolve();await internal;
  assert.equal(c.moves.length,1,'routes owned by this application must stay in its router');
 });

@@ -603,6 +603,28 @@
 .page-enter-from { opacity: 0; transform: translateY(6px); }
 .page-leave-to { opacity: 0; transform: translateY(-3px); }
 
+/* Keep the heading and skeleton visible while the new page is loading. */
+.qisvc-console-stage > .console-navigation-state > *,
+.qisvc-console-stage .console-page-content .qisvc-console-page-heading {
+  animation: none;
+}
+
+/* Use one visible rise for both SSR document handoffs and local navigation. */
+@keyframes qisvc-console-page-rise {
+  from { transform: translateY(6px); }
+  to { transform: translateY(0); }
+}
+.qisvc-console-stage > * > :is(.console-page-content, :has(> .console-page-content)) {
+  animation: qisvc-console-page-rise 200ms cubic-bezier(.22, 1, .36, 1);
+}
+.qisvc-console-stage > * > .page-enter-from { opacity: 1; }
+
+/* Vue still measures leave durations inside the hidden outgoing page slot. */
+.qisvc-console-stage > div[aria-hidden="true"] > .page-leave-active {
+  animation: none;
+  transition: none;
+}
+
 .qisvc-surface-card,
 .surface-card {
   min-width: 0;
