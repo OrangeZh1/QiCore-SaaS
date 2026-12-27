@@ -8,7 +8,21 @@ import {accountAssetItems} from '../src/core/decoration-components.mjs';
 import {DecorationPreviews} from '../src/core/decoration-previews.mjs';
 import {TenantDecoration} from '../src/core/tenant-decoration.mjs';
 import {TenantH5} from '../src/core/tenant-h5.mjs';
-import {Recharge,rechargeDefaults} from '../src/core/recharge.mjs';
+import {Recharge,rechargeDefaults,rechargePayments} from '../src/core/recharge.mjs';
+
+test('未声明支付适配器的应用保留历史充值订单，业务分类为空且未知订单返回 404', async()=>{
+ const identity={tenantId:'shop',applicationKey:'gallery',userId:'viewer'};
+ const db={rechargeOrder:{count:async({where})=>{assert.equal(where.applicationKey,identity.applicationKey);return 0}}};
+ const history={items:[{id:'paid'}],total:1,page:1,pageSize:10};
+ const service={list:async(tx,s,q)=>{assert.equal(tx,db);assert.equal(s,identity);assert.deepEqual(q,{page:1,pageSize:10});return history}};
+ const adapter=rechargePayments(service,identity.applicationKey);
+ const page={page:1,pageSize:10};
+ assert.equal(await adapter.orders(db,identity,{...page,category:'all'}),history);
+ assert.deepEqual(await adapter.orders(db,identity,{...page,category:'packages'}),{...page,items:[],total:0});
+ await assert.rejects(adapter.lock(db,'shop','absent'),{code:'NOT_FOUND',status:404});
+ const business=rechargePayments(service,'other',{orders:async()=>({items:[{id:'package'}]})});
+ assert.equal((await business.orders(db,{...identity,applicationKey:'other'},{category:'packages'})).items[0].id,'package');
+});
 import {walletHash} from '../src/core/wallet.mjs';
 import {virtualRechargeSources,virtualRechargeOrder} from '../src/payments/virtual-recharge.mjs';
 

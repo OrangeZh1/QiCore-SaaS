@@ -430,6 +430,15 @@ class Api {
       const ack=await payments.virtual.callback(p[2],p[3],req.query,method==='POST'?req.body:undefined);res.setHeader('Cache-Control','no-store');return res.type(ack.type).send(ack.body);
     }
     if(req.path==='/api/v1/consumer/auth/settings'&&method==='GET'){res.setHeader('Cache-Control','no-store');return res.json({data:await consumerAuth.settings(req.query)})}
+    if(p[0]==='consumer'&&p[1]==='auth'&&p[2]==='email'&&p.length===4&&method==='POST'){
+      res.setHeader('Cache-Control','no-store, private');
+      const ip=req.ip||req.socket.remoteAddress||'local';
+      if(p[3]==='send')return res.json({data:await consumerEmailAuth.sendPublic(req.body,ip)});
+      if(p[3]==='register')return res.json({data:await consumerEmailAuth.register(req.body,ip)});
+      if(p[3]==='login')return res.json({data:await consumerEmailAuth.login(req.body,ip)});
+      if(p[3]==='reset')return res.json({data:await consumerEmailAuth.reset(req.body,ip)});
+      fail('NOT_FOUND','接口不存在',404);
+    }
     if(req.path==='/api/v1/consumer/auth/login'&&method==='POST'){res.setHeader('Cache-Control','no-store, private');return res.json({data:await consumerAuth.login(req.body,req.ip||req.socket.remoteAddress||'local')})}
     if(p[0]==='consumer'&&p[1]==='auth'&&p[2]==='official'){
       res.set({'Cache-Control':'no-store, private','Referrer-Policy':'no-referrer'});
@@ -559,9 +568,12 @@ const pointsLedger=new TenantRecords(db,'pointsLedger','entitlements.read');
 const tenantEntitlements=new TenantRecords(db,'entitlements','entitlements.read');
 const tenantEntitlementLedger=new TenantRecords(db,'entitlementLedger','entitlements.read');
 const tenantTransactions=new TenantRecords(db,'transactions','orders.read');
-const consumerAuth=new ConsumerAuth(db,redisClient,{phoneDigest:(tenantId,key,phone)=>tenantSms.digest(tenantId,key,phone)});
-const consumerSmsAuth=new ConsumerSmsAuth(db,redisClient,tenantSms);
 const tenantEmail=new TenantEmail(db,storage.secrets);
+const consumerAuth=new ConsumerAuth(db,redisClient,{
+  phoneDigest:(tenantId,key,phone)=>tenantSms.digest(tenantId,key,phone),
+  emailEnabled:(tenantId,key)=>tenantEmail.publicStatus(tenantId,key)
+});
+const consumerSmsAuth=new ConsumerSmsAuth(db,redisClient,tenantSms);
 const consumerEmailAuth=new ConsumerEmailAuth(db,redisClient,storage.secrets,tenantEmail);
 const officialConsumerAuth=new OfficialConsumerAuth(db,redisClient,tenantOfficialAccounts,tenantH5);
 const consumerProfiles=new ConsumerProfiles(db,storage);

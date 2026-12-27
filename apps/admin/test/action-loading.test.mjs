@@ -202,31 +202,120 @@ function messagePage(t,view,features,query={},key='demo'){
  return page(t,'components/tenant/TenantMessages.vue',{tenantContext,props:{view},query,asyncData:()=>({data:vue.ref(null),error:vue.ref(null)})}).then(p=>({...p,tenantContext}));
 }
 
-test('通知设置区分短信和邮箱绑定，邮件状态只从本站配置读取，单一渠道失败不影响另一渠道',async t=>{
+const registrationSettings=(applicationKey='demo',passwordLoginEnabled=true,autoRegister=true)=>({applicationKey,config:{registration:{autoRegister,passwordLoginEnabled}}});
+const emailPurposes=['邮箱注册','邮箱登录','找回密码','邮箱绑定'];
+
+test('手机登录页预览按当前客户端的手机号找回流程显示',async()=>{
+ const preview=await readFile(new URL('../app/components/tenant/ConsumerLoginPreview.vue',import.meta.url),'utf8');
+ assert.match(preview,/验证已绑定的手机号，设置新密码/);
+ assert.match(preview,/请输入已绑定的手机号/);
+ assert.doesNotMatch(preview,/手机号或邮箱/);
+});
+
+test('通知页同站换应用和身份变化时自动读取当前配置，旧响应不能覆盖新数据或清除新状态',async t=>{
+ const p=await messagePage(t,'notifications',['consumers','sms']);
+ const site=p.tenantContext.current.value.site;
+ const first=p.refresh();
+ site.clientAccess={key:'other',features:['consumers'],permissions:['settings.read']};
+ assert.equal(p.requests.length,5);
+ assert.ok(p.requests.slice(0,3).every(request=>request.signal.aborted));
+ assert.equal(p.busy.value,'background');
+ assert.deepEqual(p.requests.slice(3).map(request=>request.name),[
+  '/admin/tenants/alpha/email-settings?applicationKey=other',
+  '/admin/tenants/alpha/consumer-settings?applicationKey=other'
+ ]);
+ site.clientAccess={key:'demo',features:['sms','consumers'],permissions:['settings.read']};
+ assert.equal(p.requests.length,8);assert.ok(p.requests.slice(3,5).every(request=>request.signal.aborted));
+ p.requests[0].resolve({applicationKey:'demo',channels:[],notifications:[]});
+ p.requests[1].resolve({...emailView,applicationKey:'demo'});p.requests[2].resolve(registrationSettings());await first;
+ assert.equal(p.busy.value,'background');assert.equal(p.emailState.value,null);assert.equal(p.data.value,null);
+ p.requests[5].resolve({applicationKey:'demo',channels:[],notifications:[{label:'新短信',enabled:true}]});
+ p.requests[6].resolve({...emailView,applicationKey:'demo',enabled:false});p.requests[7].resolve(registrationSettings());
+ await setImmediate();
+ assert.equal(p.busy.value,null);assert.equal(p.notifications.value[0].label,'新短信');
+ assert.equal(p.emailState.value.status,'已停用');
+ p.requests[3].reject(Error('旧站错误'));p.requests[4].resolve(registrationSettings('other'));await setImmediate();
+ assert.equal(p.error.value,'');assert.equal(p.emailState.value.status,'已停用');
+ const old=p.refresh();p.sessionRef.value={...p.sessionRef.value,id:'another'};
+ assert.ok(p.requests.slice(8).every(request=>request.signal.aborted));assert.equal(p.requests.length,11);
+ assert.equal(p.busy.value,null);assert.equal(p.notifications.value.length,0);
+ p.sessionRef.value={...p.sessionRef.value,id:'fixture'};
+ assert.equal(p.requests.length,14);assert.equal(p.busy.value,'background');
+ p.requests.slice(8,11).forEach(request=>request.reject(Error('旧账号错误')));await old;
+ assert.equal(p.busy.value,'background');assert.equal(p.error.value,'');
+ p.requests[11].resolve({applicationKey:'demo',channels:[],notifications:[]});
+ p.requests[12].resolve({...emailView,applicationKey:'demo'});p.requests[13].resolve(registrationSettings());
+ await setImmediate();assert.equal(p.busy.value,null);assert.equal(p.emailState.value.status,'已启用');
+ site.clientAccess.permissions=[];
+ assert.equal(p.notifications.value.length,0);assert.equal(p.requests.length,14);
+});
+
+test('通知保存响应晚于切换应用时不会把旧短信模板写回当前视图',async t=>{
+ const p=await messagePage(t,'notifications',['sms']);
+ const initial=p.refresh(),sms={applicationKey:'demo',version:1,canWrite:true,channels:[],notifications:[]};
+ p.requests[0].resolve(sms);await initial;
+ p.openNotification({purpose:'login',enabled:true,provider:'aliyun',templateId:'old',content:'验证码 {code}'});
+ p.notificationForm.value.content='请使用 {code}';
+ const saving=p.saveNotification();assert.equal(p.notificationSaving.value,true);
+ p.tenantContext.current.value.site.clientAccess={key:'other',features:['consumers'],permissions:['settings.read']};
+ assert.equal(p.requests[1].signal.aborted,true);assert.equal(p.notificationSaving.value,false);assert.equal(p.notificationForm.value,null);
+ p.requests[1].resolve(sms);await saving;
+ assert.equal(p.data.value,null);assert.equal(p.applicationKey.value,'other');assert.equal(p.busy.value,'background');
+ p.requests[2].resolve({...emailView,applicationKey:'other'});p.requests[3].resolve(registrationSettings('other'));
+ await setImmediate();assert.equal(p.busy.value,null);assert.equal(p.emailState.value.status,'已启用');
+});
+
+test('通知设置区分短信和邮件，同站点邮件场景共用配置，单一渠道失败不影响另一渠道',async t=>{
  const p=await messagePage(t,'notifications',['consumers','sms']);
  const sms={applicationKey:'demo',channels:[],notifications:[{label:'登录',typeLabel:'验证码',enabled:true}],canWrite:false};
  const load=p.refresh();
- assert.equal(p.busy.value,'refresh');assert.equal(p.requests.length,2);
+ assert.equal(p.busy.value,'refresh');assert.equal(p.requests.length,3);
  assert.equal(p.requests[0].name,'/admin/tenants/alpha/sms-settings?applicationKey=demo');
  assert.equal(p.requests[1].name,'/admin/tenants/alpha/email-settings?applicationKey=demo');
- p.requests[0].resolve(sms);p.requests[1].reject(Error('unavailable'));await load;
+ assert.equal(p.requests[2].name,'/admin/tenants/alpha/consumer-settings?applicationKey=demo');
+ p.requests[0].resolve(sms);p.requests[1].reject(Error('unavailable'));p.requests[2].resolve(registrationSettings());await load;
  assert.equal(p.busy.value,null);assert.match(p.error.value,/邮件配置读取失败/);
- assert.deepEqual(p.notifications.value.map(x=>[x.channel,x.label,x.status]),[['短信','登录','已配置'],['邮件','邮箱绑定','状态未知']]);
+ assert.deepEqual(p.notifications.value.map(x=>[x.channel,x.label,x.status]),[['短信','登录','已配置'],...emailPurposes.map(label=>['邮件',label,'状态未知'])]);
  const retry=p.refresh('retry');assert.equal(p.busy.value,'retry');assert.match(p.error.value,/读取失败/);
- p.requests[2].resolve(sms);p.requests[3].resolve({...emailView,applicationKey:'demo'});await retry;
+ p.requests[3].resolve(sms);p.requests[4].resolve({...emailView,applicationKey:'demo'});p.requests[5].resolve(registrationSettings());await retry;
  assert.equal(p.error.value,'');assert.equal(p.emailState.value.status,'已启用');
- assert.deepEqual(Object.keys(p.emailState.value).sort(),['canWrite','status']);
+ assert.deepEqual(Object.keys(p.emailState.value).sort(),['autoRegister','canWrite','passwordLoginEnabled','status']);
  assert.equal(p.notifications.value[1].type,'邮箱验证码');assert.match(p.template,/to="\/tenant\/email"/);
  const stale=p.refresh();p.tenantContext.tenantId.value='beta';
- p.requests[4].resolve(sms);p.requests[5].resolve({...emailView,applicationKey:'demo'});await stale;
+ p.requests[6].resolve(sms);p.requests[7].resolve({...emailView,applicationKey:'demo'});p.requests[8].resolve(registrationSettings());await stale;
  assert.equal(p.emailState.value,null);assert.equal(p.notifications.value.length,0);
+});
+
+test('邮箱注册和找回密码遵循已有注册规则，校验失败不会把受限场景标成已启用',async t=>{
+ const p=await messagePage(t,'notifications',['consumers']);
+ for(const [rules,registration,reset] of [
+  [registrationSettings(),'已启用','已启用'],
+  [registrationSettings('demo',true,false),'自动注册已关闭','已启用'],
+  [registrationSettings('demo',false,true),'密码登录已关闭','密码登录已关闭'],
+  [registrationSettings('another'),'状态未知','状态未知'],
+  [null,'状态未知','状态未知']
+ ]){
+  const start=p.requests.length,load=p.refresh();
+  p.requests[start].resolve({...emailView,applicationKey:'demo'});await setImmediate();assert.equal(p.busy.value,'refresh');
+  if(rules)p.requests[start+1].resolve(rules);else p.requests[start+1].reject(Error('读取失败'));
+  await load;assert.equal(p.busy.value,null);
+  assert.deepEqual(p.notifications.value.map(row=>row.label),emailPurposes);
+  assert.deepEqual(p.notifications.value.map(row=>row.status),[registration,'已启用',reset,'已启用']);
+  assert.ok(p.notifications.value.every(row=>row.channel==='邮件'&&row.type==='邮箱验证码'&&!row.sms));
+  assert.equal(!!p.error.value,registration==='状态未知');
+ }
+ for(const missing of [{hasPassword:false},{host:''},{user:''},{from:''}]){
+  const load=p.refresh(),[mail,rules]=p.requests.slice(-2);
+  mail.resolve({...emailView,applicationKey:'demo',...missing});rules.resolve(registrationSettings());await load;
+  assert.ok(p.notifications.value.every(row=>row.status==='配置不完整'));
+ }
 });
 
 test('只有消费者权限时可读邮件场景与停用后的历史，只有短信权限时不发邮件请求',async t=>{
  const single=await messagePage(t,'notifications',['consumers'],{},'system');
- const refresh=single.refresh();assert.equal(single.requests.length,1);assert.match(single.requests[0].name,/email-settings\?applicationKey=system/);
- single.requests[0].resolve({...emailView,enabled:false});await refresh;
- assert.equal(single.notifications.value[0].status,'已停用');
+ const refresh=single.refresh();assert.equal(single.requests.length,2);assert.match(single.requests[0].name,/email-settings\?applicationKey=system/);
+ single.requests[0].resolve({...emailView,enabled:false});single.requests[1].resolve(registrationSettings('system'));await refresh;
+ assert.ok(single.notifications.value.every(row=>row.status==='已停用'));
  const email=await messagePage(t,'logs',['consumers'],{channel:'sms'},'system');
  assert.equal(email.logChannel.value,'email');const read=email.loadLogs('background');
  assert.equal(email.requests[0].name,'/admin/tenants/alpha/email-settings/system/logs?page=1&pageSize=20');
@@ -249,9 +338,10 @@ test('邮件发送记录只展示掩码与处理结果，切换渠道、重试�
  p.requests[1].reject(Error('fixture@example.com'));await setImmediate();assert.equal(p.logAction.value,null);
  assert.doesNotMatch(p.logsError.value,/@/);assert.match(p.logsError.value,/读取失败/);
  const retry=p.loadLogs('retry');assert.equal(p.logAction.value,'retry');assert.ok(p.logsError.value);
- const items=['ACCEPTED','UNKNOWN','FAILED'].map((status,index)=>({id:String(index),createdAt:'2026-01-01T00:00:00Z',recipientMasked:index?'a***@b***.test':'fixture@example.com',status,message:index?'已处理':'123456',email:'fixture@example.com',code:'123456'}));
- p.requests[2].resolve({items,page:1,pageSize:20,total:3});await retry;
+ const items=['ACCEPTED','UNKNOWN','FAILED','ACCEPTED','UNKNOWN'].map((status,index)=>({id:String(index),createdAt:'2026-01-01T00:00:00Z',recipientMasked:index?'a***@b***.test':'fixture@example.com',purposeLabel:emailPurposes[index]||'fixture@example.com',status,message:index?'已处理':'123456',email:'fixture@example.com',code:'123456'}));
+ p.requests[2].resolve({items,page:1,pageSize:20,total:items.length});await retry;
  assert.equal(p.logsError.value,'');assert.equal(p.logAction.value,null);
+ assert.deepEqual(p.logs.value.items.map(row=>row.purposeLabel),[...emailPurposes,'—']);
  assert.equal(p.logs.value.items[1].recipientMasked,'a***@b***.test');assert.doesNotMatch(JSON.stringify(p.logs.value.items),/fixture@example|123456/);
  p.changeLogChannel('wechat');assert.equal(p.logs.value.items.length,0);assert.match(p.requests[3].name,/subscription-settings\/demo\/logs/);
  p.tenantContext.tenantId.value='beta';assert.equal(p.requests[3].signal.aborted,true);

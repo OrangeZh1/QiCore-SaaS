@@ -12,15 +12,25 @@ import {consumerTheme} from './consumer-theme.mjs';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const input=z.object({tenantId:z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/,'须为 1–64 个英文字母、数字、下划线或短横线'),applicationKey:z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/,'须为 1–64 个小写字母、数字或短横线，以字母或数字开头'),account:z.string().trim().min(1).max(64),password:z.string().min(1).max(128),loginType:z.enum(['account','phone','auto']).default('auto'),consent:z.object({terms:z.number().int().positive().optional(),privacy:z.number().int().positive().optional()}).strict().optional()}).strict();
 export class ConsumerAuth {
- /** @param {any} db @param {any} redis @param {{phoneDigest?:((tenantId:string,key:string,phone:string)=>string|undefined)|null}} options */
- constructor(db,redis,{phoneDigest=null}={}){this.phoneDigest=phoneDigest;this.db=db;this.redis=redis;this.applications=new TenantApplications(db);this.dummy=passwordHash(randomBytes(32).toString('hex'))}
+ /** @param {any} db @param {any} redis @param {{phoneDigest?:((tenantId:string,key:string,phone:string)=>string|undefined)|null,emailEnabled?:(tenantId:string,key:string)=>Promise<boolean>}} options */
+ constructor(db,redis,{phoneDigest=null,emailEnabled=async()=>false}={}){this.phoneDigest=phoneDigest;this.emailEnabled=emailEnabled;this.db=db;this.redis=redis;this.applications=new TenantApplications(db);this.dummy=passwordHash(randomBytes(32).toString('hex'))}
  async settings(input){
   const parsed=z.object({tenantId:z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/,'须为 1–64 个英文字母、数字、下划线或短横线'),applicationKey:z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/,'须为 1–64 个小写字母、数字或短横线，以字母或数字开头')}).strict().safeParse(input);
   if(!parsed.success)fail('CONSUMER_SETTINGS_INVALID','站点参数无效');const {tenantId,applicationKey}=parsed.data;
   await this.applications.available(tenantId,applicationKey);
-  const {config}=await readConsumerSettings(this.db,tenantId,applicationKey),tenant=await this.db.tenant.findUnique({where:{id:tenantId}}),brand=await this.db.tenantSiteSetting.findUnique({where:{tenantId}}),policies=await consumerPolicies(this.db,tenantId,applicationKey);
-  const theme=await consumerTheme(this.db,tenantId,applicationKey);
-  await this.applications.available(tenantId,applicationKey);return{siteName:brand?.config.name||tenant?.name||'QiCore',registration:config.registration,policies,theme};
+  const [{config},tenant,brand,policies,theme,emailEnabled]=await Promise.all([
+   readConsumerSettings(this.db,tenantId,applicationKey),
+   this.db.tenant.findUnique({where:{id:tenantId}}),
+   this.db.tenantSiteSetting.findUnique({where:{tenantId}}),
+   consumerPolicies(this.db,tenantId,applicationKey),
+   consumerTheme(this.db,tenantId,applicationKey),
+   this.emailEnabled(tenantId,applicationKey)
+  ]);
+  const legal=brand?.config??(await this.db.siteSetting.findUnique({where:{id:'platform'}}))?.config;
+  const {icpNumber='',icpLink='',policeNumber='',policeLink=''}=legal?.filing||{};
+  await this.applications.available(tenantId,applicationKey);
+  return{siteName:brand?.config.name||tenant?.name||'QiCore',registration:{...config.registration,emailEnabled},
+   copyright:legal?.copyright||'',filing:{icpNumber,icpLink,policeNumber,policeLink},policies,theme};
  }
  async register(body,ip){
   const parsed=input.extend({loginType:z.literal('account').optional(),account:z.string().regex(/^[a-zA-Z0-9]{3,64}$/,'须为 3–64 个英文字母或数字'),password:z.string().min(6).max(128)}).safeParse(body);if(!parsed.success)fail('CONSUMER_REGISTER_INVALID',formValidationMessage(parsed.error));const q=parsed.data;

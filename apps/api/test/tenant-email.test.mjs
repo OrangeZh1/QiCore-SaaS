@@ -240,3 +240,28 @@ test('email log access requires settings.read and an explicit current domain bef
  f.db.onRead=()=>{f.bindings.set(tenantId,'app-b')};
  await assert.rejects(f.logs(),{code:'FORBIDDEN'});
 });
+
+test('public status and delivery require an active consumer domain with its own enabled email setting',async()=>{
+ const f=fixture(),status=()=>f.service.publicStatus(tenantId,applicationKey);
+ assert.equal(await status(),false);
+ await f.save();
+ assert.equal(await status(),true);assert.equal(f.factories.length,0);
+ assert.equal(await f.service.publicStatus('site-b',applicationKey),false);
+ assert.equal(await f.service.publicStatus('site-d','no-consumers'),false);
+ await assert.rejects(f.service.publicStatus(tenantId,'app-b'),{code:'APPLICATION_NOT_OPEN'});
+ const sender=await f.service.publicTransportFor(tenantId,applicationKey);
+ f.bindings.set(tenantId,'app-b');
+ await assert.rejects(sender.send({}),{code:'APPLICATION_NOT_OPEN'});
+ f.bindings.set(tenantId,applicationKey);
+ f.rows.get(id(f.consumer())).secretsCipher=null;
+ assert.equal(await status(),false);
+ f.db.tenant.findUnique=async()=>({enabled:false});
+ await assert.rejects(status(),{code:'TENANT_DISABLED'});
+ assert.equal(f.sent.length,0);
+});
+
+test('email log purposes use public labels without rendering untrusted audit text',async()=>{
+ const f=deliveryFixture();
+ for(const [i,purpose] of ['bad input','bind','login','register','reset'].entries())f.record(String(i),{purpose,status:'ACCEPTED'});
+ assert.deepEqual((await f.logs()).items.map(row=>row.purposeLabel),['找回密码','邮箱注册','邮箱登录','邮箱绑定','邮箱验证']);
+});

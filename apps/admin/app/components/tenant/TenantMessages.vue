@@ -18,14 +18,15 @@ type Channel={provider:string;label:string;config:Config;hasCredentials:boolean;
 type Notification={purpose:string;label:string;typeLabel:string;business:string;provider:string|null;providerLabel:string;templateId:string;content:string;enabled:boolean;templates:{aliyun:string;tencent:string}}
 type View={notifications:Notification[];applicationKey:string|null;applications:{key:string;name:string}[];version:number;defaultProvider:string|null;channels:Channel[];canWrite:boolean;testEnabled:boolean;updatedAt:string|null}
 type Delivery={id:string;requestId:string;provider:string;purposeLabel:string;phoneMasked:string;status:string;errorCode:string|null;receipt:string|null;createdAt:string;message:string}
-type EmailSettings={applicationKey:string|null;enabled:boolean;hasPassword:boolean;version:number;canWrite:boolean}
+type EmailSettings={applicationKey:string|null;enabled:boolean;host:string;user:string;from:string;hasPassword:boolean;version:number;canWrite:boolean}
+type RegistrationSettings={applicationKey:string|null;config:{registration:{autoRegister:boolean;passwordLoginEnabled:boolean}}|null}
 type EmailRecord={id:string;recipientMasked:string;createdAt:string;purposeLabel:string;status:'ACCEPTED'|'UNKNOWN'|'FAILED';message:string}
 type Logs={items:(Delivery|EmailRecord)[];total:number;page:number;pageSize:number}
 const auth=useApi('tenant'),context=useTenantContext(),tenantId=context.tenantId.value,accountId=auth.session.value?.id,toast=useToast()
 const base='/admin/tenants/'+encodeURIComponent(tenantId),endpoint=base+'/sms-settings'
 const access=computed(()=>{
  const site=context.current.value?.site,session=auth.session.value
- if(!site||!session||session.id!==accountId||context.tenantId.value!==tenantId||site.id!==tenantId||site.canEnter===false||site.enabled===false)return null
+ if(!site||!session||session.id!==accountId||context.current.value?.accountId!==accountId||context.tenantId.value!==tenantId||site.id!==tenantId||site.canEnter===false||site.enabled===false)return null
  const {canRead}=tenantMenuAccess(site,session.permissions)
  const key=site.clientAccess?.key||(site.application?.state==='available'?site.application.key:'system')
  return {key,sms:canRead('sms'),email:canRead('consumers'),wechat:canRead('subscriptions')}
@@ -33,24 +34,31 @@ const access=computed(()=>{
 const scope=computed(()=>JSON.stringify(access.value))
 async function readSettings(key:string,signal:AbortSignal){
  const current=access.value,suffix=key?'?applicationKey='+encodeURIComponent(key):''
- const [sms,email]=await Promise.allSettled([
+ const readEmail=current?.email&&props.view==='notifications'
+ const [sms,email,users]=await Promise.allSettled([
   current?.sms?auth.api<View>(endpoint+suffix,'GET',undefined,{signal}):null,
-  current?.email&&props.view==='notifications'?auth.api<EmailSettings>(base+'/email-settings'+suffix,'GET',undefined,{signal}):null
+  readEmail?auth.api<EmailSettings>(base+'/email-settings'+suffix,'GET',undefined,{signal}):null,
+  readEmail?auth.api<RegistrationSettings>(base+'/consumer-settings'+suffix,'GET',undefined,{signal}):null
  ])
  const errors:string[]=[]
  const message=sms.status==='fulfilled'?sms.value:null
  const mail=email.status==='fulfilled'?email.value:null
  const expected=key||current?.key
+ const registration=users.status==='fulfilled'&&users.value?.applicationKey===expected?users.value?.config?.registration:null
  if(sms.status==='rejected'||message&&message.applicationKey!==expected)errors.push('短信配置读取失败')
  if(email.status==='rejected'||mail&&mail.applicationKey!==expected)errors.push('邮件配置读取失败')
+ if(readEmail&&(typeof registration?.autoRegister!=='boolean'||typeof registration?.passwordLoginEnabled!=='boolean'))errors.push('用户注册设置读取失败')
  // Only the state and permission belong on the notifications page, never SMTP account details.
- const summary=mail&&mail.applicationKey===expected?{canWrite:mail.canWrite,status:mail.enabled?(mail.hasPassword?'已启用':'配置不完整'):mail.version?'已停用':'未配置'}:null
+ const summary=mail&&mail.applicationKey===expected?{
+  canWrite:mail.canWrite,status:mail.enabled?(mail.hasPassword&&mail.host&&mail.user&&mail.from?'已启用':'配置不完整'):mail.version?'已停用':'未配置',
+  autoRegister:registration?.autoRegister,passwordLoginEnabled:registration?.passwordLoginEnabled
+ }:null
  return {sms:message?.applicationKey===expected?message:null,summary,error:errors.join('，')}
 }
 const initialScope=scope.value
 const initial=props.view==='logs'?null:await useAsyncData('tenant-messages:'+props.view+':'+accountId+':'+tenantId+':'+initialScope,(_nuxt,{signal})=>readSettings(access.value?.key||'',signal))
 const first=scope.value===initialScope?initial?.data.value:null
-const data=ref<View|null>(first?.sms??null),emailState=ref(first?.summary??null),applicationKey=ref(data.value?.applicationKey||access.value?.key||''),provider=ref('aliyun'),form=ref<Config|null>(null),baseline=ref(''),accessKeyId=ref(''),secret=ref(''),clearSecrets=ref(false),makeDefault=ref(false),busy=ref<'save'|'refresh'|'retry'|'application'|'check'|null>(null),error=ref(''),checkResult=ref<{message:string;checkedAt:string}|null>(null),checkError=ref('')
+const data=ref<View|null>(first?.sms??null),emailState=ref(first?.summary??null),applicationKey=ref(data.value?.applicationKey||access.value?.key||''),provider=ref('aliyun'),form=ref<Config|null>(null),baseline=ref(''),accessKeyId=ref(''),secret=ref(''),clearSecrets=ref(false),makeDefault=ref(false),busy=ref<'save'|'refresh'|'retry'|'application'|'background'|'check'|null>(null),error=ref(''),checkResult=ref<{message:string;checkedAt:string}|null>(null),checkError=ref('')
 const channel=computed(()=>data.value?.channels.find(c=>c.provider===provider.value)),dirty=computed(()=>!!form.value&&(JSON.stringify(form.value)!==baseline.value||!!accessKeyId.value||!!secret.value||clearSecrets.value||makeDefault.value!==!!channel.value?.isDefault)),locked=computed(()=>!!busy.value||sending.value||!data.value?.canWrite)
 const editOpen=ref(false),notificationOpen=ref(false),notificationForm=ref<Notification|null>(null),notificationBaseline=ref(''),notificationSaving=ref(false),notificationError=ref('')
 const notificationDirty=computed(()=>!!notificationForm.value&&JSON.stringify(notificationForm.value)!==notificationBaseline.value)
@@ -58,7 +66,16 @@ const channelColumns=[{accessorKey:'label',header:'短信渠道'},{accessorKey:'
 type Notice={label:string;channel:string;type:string;status:string;sms?:Notification}
 const notifications=computed<Notice[]>(()=>{
  const rows:Notice[]=access.value?.sms?(data.value?.notifications||[]).map(sms=>({label:sms.label,channel:'短信',type:sms.typeLabel,status:sms.enabled?'已配置':'未配置',sms})):[]
- if(access.value?.email)rows.push({label:'邮箱绑定',channel:'邮件',type:'邮箱验证码',status:emailState.value?.status||'状态未知'})
+ if(access.value?.email){
+  const mail=emailState.value,delivery=mail?.status||'状态未知'
+  const reset=delivery!=='已启用'?delivery:mail?.passwordLoginEnabled===true?delivery:mail?.passwordLoginEnabled===false?'密码登录已关闭':'状态未知'
+  const register=reset!=='已启用'?reset:mail?.autoRegister===true?delivery:mail?.autoRegister===false?'自动注册已关闭':'状态未知'
+  const add=(label:string,status:string)=>rows.push({label,channel:'邮件',type:'邮箱验证码',status})
+  add('邮箱注册',register)
+  add('邮箱登录',delivery)
+  add('找回密码',reset)
+  add('邮箱绑定',delivery)
+ }
  return rows
 })
 function openSettings(value:string){if(busy.value||sending.value||dirty.value)return;provider.value=value;resetForm();editOpen.value=true}
@@ -66,16 +83,16 @@ function closeSettings(){if(busy.value||sending.value||notificationSaving.value)
 function openNotification(row:Notification){notificationForm.value=structuredClone(toRaw(row));notificationBaseline.value=JSON.stringify(notificationForm.value);notificationError.value='';notificationOpen.value=true}
 function closeNotification(){if(notificationSaving.value)return;if(notificationDirty.value){discard.request(cancelNotification);return}notificationOpen.value=false}
 function cancelNotification(){if(!notificationSaving.value){notificationForm.value=null;notificationOpen.value=false;notificationError.value=''}}
-async function saveNotification(){if(notificationSaving.value||!notificationForm.value||!notificationDirty.value||!data.value?.canWrite)return;notificationError.value='';if(!notificationForm.value.provider){notificationError.value='请先在短信配置中设置默认渠道';return}const content=notificationForm.value.content.trim();if(!content||content.length>500||(content.match(/\{code\}/g)||[]).length!==1||/[{}]/.test(content.replace('{code}',''))){notificationError.value='短信内容须包含一个 {code} 验证码变量，且不超过500字';return}notificationSaving.value=true;const {purpose,enabled,provider,templateId}=notificationForm.value;try{const value=await auth.api<View>(endpoint+'/'+encodeURIComponent(applicationKey.value)+'/notifications/'+purpose,'PUT',{version:data.value.version,enabled,provider,templateId,content},{signal:lifetime.signal});if(!disposed){fill(value);notificationBaseline.value=JSON.stringify(notificationForm.value);notificationOpen.value=false;toast.add({title:'通知设置已保存',color:'success'})}}catch(e:any){if(!disposed)notificationError.value=e.message||'保存失败，修改已保留'}finally{if(!disposed)notificationSaving.value=false}}
+async function saveNotification(){if(notificationSaving.value||!notificationForm.value||!notificationDirty.value||!data.value?.canWrite)return;notificationError.value='';if(!notificationForm.value.provider){notificationError.value='请先在短信配置中设置默认渠道';return}const content=notificationForm.value.content.trim();if(!content||content.length>500||(content.match(/\{code\}/g)||[]).length!==1||/[{}]/.test(content.replace('{code}',''))){notificationError.value='短信内容须包含一个 {code} 验证码变量，且不超过500字';return}notificationSaving.value=true;const {signal}=lifetime,{purpose,enabled,provider,templateId}=notificationForm.value;try{const value=await auth.api<View>(endpoint+'/'+encodeURIComponent(applicationKey.value)+'/notifications/'+purpose,'PUT',{version:data.value.version,enabled,provider,templateId,content},{signal});if(!signal.aborted){fill(value);notificationBaseline.value=JSON.stringify(notificationForm.value);notificationOpen.value=false;toast.add({title:'通知设置已保存',color:'success'})}}catch(e:any){if(!signal.aborted)notificationError.value=e.message||'保存失败，修改已保留'}finally{if(!signal.aborted)notificationSaving.value=false}}
 
-const lifetime=new AbortController();let disposed=false,logSequence=0,logController:AbortController|undefined
+let lifetime=new AbortController(),disposed=false,logSequence=0,logController:AbortController|undefined
 type LogAction='header'|'refresh'|'retry'|'page'|'channel'|'background'
 const emptyLogs=():Logs=>({items:[],total:0,page:1,pageSize:20}),logs=ref<Logs>(emptyLogs()),logAction=ref<LogAction|null>(null),logsError=ref('')
 const testOpen=ref(false),sending=ref(false),testPhone=ref(''),testPurpose=ref('login'),testError=ref(''),testResult=ref<Delivery|null>(null),attempt=ref<{fingerprint:string;requestId:string}|null>(null)
 const channels=[{value:'sms',label:'短信',path:'sms-settings'},{value:'email',label:'邮件',path:'email-settings'},{value:'wechat',label:'订阅消息',path:'subscription-settings'}] as const
 const availableChannels=computed(()=>channels.filter(item=>access.value?.[item.value]))
 const selectedChannel=props.view==='logs'?useRouteTab<string>('',()=>availableChannels.value.map(item=>item.value),'channel'):ref('')
-const logChannel=computed(()=>selectedChannel.value||availableChannels.value[0]?.value||'')
+const logChannel=computed(()=>availableChannels.value.find(item=>item.value===selectedChannel.value)?.value??availableChannels.value[0]?.value)
 function changeLogChannel(value:string){if(value!==logChannel.value&&availableChannels.value.some(item=>item.value===value))selectedChannel.value=value}
 const columns=computed(()=>logChannel.value==='email'
  ?[{accessorKey:'recipientMasked',header:'接收邮箱'},{accessorKey:'purposeLabel',header:'用途'},{accessorKey:'status',header:'状态'},{accessorKey:'message',header:'处理结果'},{accessorKey:'createdAt',header:'创建时间'}]
@@ -85,30 +102,30 @@ function resetForm(){form.value=channel.value?structuredClone(toRaw(channel.valu
 function fill(value:View){data.value=value;applicationKey.value=value.applicationKey||'';resetForm()}
 resetForm();error.value=first?.error||initial?.error.value?.message||''
 function selectProvider(value:string){if(busy.value||sending.value)return;if(dirty.value){discard.request(()=>{resetForm();selectProvider(value)});return}provider.value=value;resetForm()}
-async function refresh(source:'refresh'|'retry'|'application'='refresh',key=applicationKey.value){
+async function refresh(source:'refresh'|'retry'|'application'|'background'='refresh',key=applicationKey.value){
  if(disposed||busy.value||sending.value||notificationSaving.value)return;if(dirty.value||notificationDirty.value){discard.request(()=>{resetForm();cancelNotification();editOpen.value=false;void refresh(source,key)});return}busy.value=source;if(source!=='retry')error.value=''
- const target=scope.value
+ const target=scope.value,{signal}=lifetime
  try{
-  const result=await readSettings(key,lifetime.signal)
-  if(disposed||scope.value!==target)return
+  const result=await readSettings(key,signal)
+  if(signal.aborted||scope.value!==target)return
   if(key!==applicationKey.value){attempt.value=null;testResult.value=null}
   data.value=result.sms;applicationKey.value=result.sms?.applicationKey||key;emailState.value=result.summary
   resetForm();error.value=result.error
- }catch{if(!disposed)error.value='读取失败，请重试'}finally{if(!disposed)busy.value=null}
+ }catch{if(!signal.aborted)error.value='读取失败，请重试'}finally{if(!signal.aborted)busy.value=null}
 }
 async function save(){
- if(locked.value||!dirty.value||!data.value||!form.value||!applicationKey.value)return;busy.value='save';error.value=''
- try{const value=await auth.api<View>(endpoint+'/'+encodeURIComponent(applicationKey.value)+'/'+provider.value,'PUT',{version:data.value.version,config:JSON.parse(JSON.stringify(form.value)),accessKeyId:accessKeyId.value,secret:secret.value,clearSecrets:clearSecrets.value,makeDefault:makeDefault.value&&form.value.enabled},{signal:lifetime.signal});if(!disposed){fill(value);editOpen.value=false;toast.add({title:'短信配置已保存',color:'success'})}}catch(e:any){if(!disposed)error.value=e.message||'保存失败，修改已保留'}finally{if(!disposed)busy.value=null}
+ if(locked.value||!dirty.value||!data.value||!form.value||!applicationKey.value)return;busy.value='save';error.value='';const {signal}=lifetime
+ try{const value=await auth.api<View>(endpoint+'/'+encodeURIComponent(applicationKey.value)+'/'+provider.value,'PUT',{version:data.value.version,config:JSON.parse(JSON.stringify(form.value)),accessKeyId:accessKeyId.value,secret:secret.value,clearSecrets:clearSecrets.value,makeDefault:makeDefault.value&&form.value.enabled},{signal});if(!signal.aborted){fill(value);editOpen.value=false;toast.add({title:'短信配置已保存',color:'success'})}}catch(e:any){if(!signal.aborted)error.value=e.message||'保存失败，修改已保留'}finally{if(!signal.aborted)busy.value=null}
 }
 async function check(){
- if(locked.value||dirty.value||!data.value?.version)return;busy.value='check';checkResult.value=null;checkError.value=''
- try{const result=await auth.api<{message:string;checkedAt:string}>(endpoint+'/'+encodeURIComponent(applicationKey.value)+'/'+provider.value+'/check','POST',{version:data.value.version},{signal:lifetime.signal});if(!disposed)checkResult.value=result}catch(e:any){if(!disposed)checkError.value=e.message||'自检未通过'}finally{if(!disposed)busy.value=null}
+ if(locked.value||dirty.value||!data.value?.version)return;busy.value='check';checkResult.value=null;checkError.value='';const {signal}=lifetime
+ try{const result=await auth.api<{message:string;checkedAt:string}>(endpoint+'/'+encodeURIComponent(applicationKey.value)+'/'+provider.value+'/check','POST',{version:data.value.version},{signal});if(!signal.aborted)checkResult.value=result}catch(e:any){if(!signal.aborted)checkError.value=e.message||'自检未通过'}finally{if(!signal.aborted)busy.value=null}
 }
 function emailRecord(row:EmailRecord):EmailRecord{
  const recipientMasked=/^[a-z0-9]?\*{3}@[a-z0-9]?\*{3}\.[a-z]{2,63}$/i.test(row.recipientMasked)?row.recipientMasked:'—'
  const status=row.status==='ACCEPTED'||row.status==='FAILED'?row.status:'UNKNOWN'
- const message=typeof row.message==='string'&&!/[@\d]/.test(row.message)?row.message:'—'
- return {id:row.id,createdAt:row.createdAt,recipientMasked,status,purposeLabel:'邮箱绑定',message}
+ const safeText=(value:string)=>typeof value==='string'&&value&&!/@|\d{4,}/.test(value)?value:'—'
+ return {id:row.id,createdAt:row.createdAt,recipientMasked,status,purposeLabel:safeText(row.purposeLabel),message:safeText(row.message)}
 }
 // ConsoleDataTable emits update:page-size followed by update:page(1) for one size change.
 let nextPageSize:number|undefined
@@ -137,14 +154,21 @@ watch(()=>[access.value?.key,logChannel.value].join(':'),()=>{
 },{flush:'sync'})
 watch(scope,()=>{
  if(disposed||props.view==='logs')return
+ // The same mounted page can acquire a different application on window focus.
+ // Invalidate all previous reads and form callbacks, even on A → B → A switches.
+ lifetime.abort();lifetime=new AbortController()
+ busy.value=null;sending.value=false;notificationSaving.value=false
+ testOpen.value=false;testError.value='';testPhone.value=''
  data.value=null;emailState.value=null;applicationKey.value=access.value?.key||''
  resetForm();cancelNotification();editOpen.value=false;attempt.value=null;testResult.value=null
-},{flush:'sync'})
+ const current=access.value
+ if(current&&(current.sms||props.view==='notifications'&&current.email))void refresh('background',current.key)
+},{flush:'sync',immediate:scope.value!==initialScope})
 function openTest(){testError.value='';if(!/^1[3-9]\d{9}$/.test(testPhone.value)){testError.value='请输入有效的大陆手机号';return}testOpen.value=true}
 async function sendTest(){
  if(locked.value||dirty.value||!data.value?.testEnabled||!form.value?.enabled)return;if(!/^1[3-9]\d{9}$/.test(testPhone.value)){testError.value='请输入有效的大陆手机号';return}
- const fingerprint=JSON.stringify([applicationKey.value,provider.value,data.value.version,testPhone.value,testPurpose.value]);if(attempt.value?.fingerprint!==fingerprint)attempt.value={fingerprint,requestId:crypto.randomUUID()};sending.value=true;testError.value='';testResult.value=null
- try{const value=await auth.api<Delivery>(endpoint+'/'+encodeURIComponent(applicationKey.value)+'/'+provider.value+'/test','POST',{version:data.value.version,requestId:attempt.value.requestId,phone:testPhone.value,purpose:testPurpose.value},{signal:lifetime.signal});if(!disposed)testResult.value=value}catch(e:any){if(!disposed)testError.value=e.message||'结果未确认，请先查询发送记录'}finally{if(!disposed){sending.value=false;if(props.view==='logs')void loadLogs('background',1)}}
+ const {signal}=lifetime,fingerprint=JSON.stringify([applicationKey.value,provider.value,data.value.version,testPhone.value,testPurpose.value]);if(attempt.value?.fingerprint!==fingerprint)attempt.value={fingerprint,requestId:crypto.randomUUID()};sending.value=true;testError.value='';testResult.value=null
+ try{const value=await auth.api<Delivery>(endpoint+'/'+encodeURIComponent(applicationKey.value)+'/'+provider.value+'/test','POST',{version:data.value.version,requestId:attempt.value.requestId,phone:testPhone.value,purpose:testPurpose.value},{signal});if(!signal.aborted)testResult.value=value}catch(e:any){if(!signal.aborted)testError.value=e.message||'结果未确认，请先查询发送记录'}finally{if(!signal.aborted){sending.value=false;if(props.view==='logs')void loadLogs('background',1)}}
 }
 function closeTest(){if(!sending.value)testOpen.value=false}
 onMounted(()=>{if(props.view==='logs')void loadLogs('background')})

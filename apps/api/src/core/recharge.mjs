@@ -146,6 +146,13 @@ export class Recharge {
 // The host combines framework recharge fulfilment with an application's existing
 // order adapter; the shared payment executor still owns receipts and refunds.
 export function rechargePayments(recharge,key,legacy){
+ // Some applications use only the public wallet. Their historical recharge
+ // orders remain readable even when they have no business order adapter.
+ const walletOnly=legacy==null;
+ if(walletOnly)legacy={
+  orders:(db,s,q)=>recharge.list(db,s,q),
+  lock:async()=>fail('NOT_FOUND','订单不存在',404)
+ };
  const dbScope=o=>({tenantId:o.tenantId,applicationKey:key,userId:o.userId});
  const own={
   paymentKind:o=>o.product?.asset==='points'?'virtual':legacy.paymentKind?.(o)||'unknown',
@@ -175,8 +182,8 @@ export function rechargePayments(recharge,key,legacy){
  const adapter={...legacy,paymentKind:o=>o._recharge?own.paymentKind(o):legacy.paymentKind?.(o)||'unknown',authorize:(db,s)=>recharge.wallet.authorize(db,s,true),lock:async(db,tenantId,id)=>await db.rechargeOrder.count({where:{id,tenantId,applicationKey:key}})?own.lock(db,tenantId,id):legacy.lock(db,tenantId,id)};
  adapter.refundPreview=async(db,p)=>await db.rechargeOrder.count({where:{id:p.orderId,tenantId:p.tenantId,applicationKey:key,userId:p.userId}})?own.refundPreview(db,p):legacy.refundPreview?.(db,p);
  adapter.orders=async(db,s,q)=>{
-  if(key!==frameworkKey)return legacy.ordersWithRecharge?legacy.ordersWithRecharge(db,s,q,recharge):legacy.orders(db,s,q);
-  // The system domain has recharge orders only. Historical packages belong to applications.
+  if(key!==frameworkKey&&!walletOnly)return legacy.ordersWithRecharge?legacy.ordersWithRecharge(db,s,q,recharge):legacy.orders(db,s,q);
+  // The system domain and wallet-only applications have no business orders.
   const {category,...filters}=q;
   if(category==='packages')return{items:[],total:0,page:1,pageSize:q.pageSize};
   return legacy.orders(db,s,filters);

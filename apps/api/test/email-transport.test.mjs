@@ -10,6 +10,21 @@ const configured = {
 };
 const message = { email: 'recipient@example.test', code: '240185' };
 
+test('邮箱登录、注册、找回密码与绑定使用各自的验证文案', async () => {
+  const mail = [];
+  const sender = emailTransport(configured, () => ({
+    async sendMail(input) { mail.push(input); return { accepted: [input.to] }; },
+  }));
+  for (const [purpose, label] of Object.entries({login:'登录',register:'注册账号',reset:'重置密码',bind:'绑定邮箱'})) {
+    await sender.send({ ...message, purpose });
+    const latest = mail.at(-1);
+    assert.equal(latest.subject, label + '验证码');
+    assert.ok(latest.text.includes(label) && latest.text.includes(message.code));
+  }
+  await assert.rejects(sender.send({ ...message, purpose: 'other' }), /EMAIL_AUTH_INPUT/);
+  assert.equal(mail.length, 4);
+});
+
 test('按站点投递只连接已核验的公网地址，证书仍校验原域名', async () => {
   const site = { host: 'smtp.example.test', port: 587, from: 'sender@example.test', user: 'sender', pass: 'fixture' };
   const ip = { family: 4, address: '203.0.113.4' };

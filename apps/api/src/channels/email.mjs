@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import { z } from 'zod';
 import { publicAddress } from '../storage/providers.mjs';
+const subjects = { bind: '绑定邮箱', register: '注册账号', login: '登录', reset: '重置密码' };
 
 // The consumer never supplies transport options. Only use a verified site configuration.
 const settings = z.object({
@@ -36,13 +37,13 @@ function createSender(config, createTransport) {
   });
   return {
     configured: true,
-    async send({ email, code }) {
-      if (!z.email().max(254).safeParse(email).success || typeof code !== 'string' || !/^\d{6}$/.test(code)) {
+    async send({ email, code, purpose = 'bind' }) {
+      if (!Object.hasOwn(subjects, purpose) || !z.email().max(254).safeParse(email).success || typeof code !== 'string' || !/^\d{6}$/.test(code)) {
         throw Error('EMAIL_AUTH_INPUT');
       }
       const sent = await smtp.sendMail({
-        from, to: email, subject: '绑定邮箱验证码',
-        text: '你的邮箱绑定验证码是 ' + code + '，10 分钟内有效。请勿将验证码告诉他人。若非本人操作，请忽略本邮件。',
+        from, to: email, subject: subjects[purpose] + '验证码',
+        text: '你正在' + subjects[purpose] + '，验证码为 ' + code + '，10 分钟内有效。请勿将验证码告诉他人。若非本人操作，请忽略本邮件。',
       });
       if (sent.accepted?.length !== 1 || sent.rejected?.length) throw Error('EMAIL_SEND_REJECTED');
     },

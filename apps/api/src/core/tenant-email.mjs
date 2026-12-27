@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {isIP} from 'node:net';
 import {z} from 'zod';
 import {TenantApplications} from '../applications/service.mjs';
+import {application} from '../applications/registry.mjs';
 import {ConsumerProfiles} from '../applications/consumer-profiles.mjs';
 import {tenantEmailTransport} from '../channels/email.mjs';
 import {formValidationMessage} from './form-validation.mjs';
@@ -27,12 +28,15 @@ const messages={
  UNKNOWN:'发送结果未确认，请核对邮件服务商记录',
  FAILED:'邮件发送失败，请检查邮件配置或服务商记录'
 };
+const purposes={bind:'邮箱绑定',login:'邮箱登录',register:'邮箱注册',reset:'找回密码'};
 function deliveryRecord({id,createdAt,details}){
  // Older entries only stored accepted. False did not distinguish a rejection from a timeout.
  const status=details?.status==='FAILED'?'FAILED':details?.status==='ACCEPTED'||(details?.status==null&&details?.accepted===true)?'ACCEPTED':'UNKNOWN';
  const masked=details?.recipientMasked;
  const recipientMasked=typeof masked==='string'&&/^[a-z0-9]?\*{3}@[a-z0-9]?\*{3}\.[a-z]{2,63}$/.test(masked)?masked:'';
- return{id,createdAt,recipientMasked,purposeLabel:'邮箱绑定',status,message:messages[status]};
+ const purpose=details?.purpose??'bind';
+ const purposeLabel=typeof purpose==='string'&&Object.hasOwn(purposes,purpose)?purposes[purpose]:'邮箱验证';
+ return{id,createdAt,recipientMasked,purposeLabel,status,message:messages[status]};
 }
 const settings=z.strictObject(fields);
 const saveInput=z.strictObject({...fields,version:z.number().int().nonnegative(),password:text(1024).default(''),clearPassword:z.boolean().default(false)});
@@ -128,7 +132,23 @@ export class TenantEmail {
  async transportFor(s){
   if(!s?.tenantId||!s.userId)fail('UNAUTHENTICATED','请重新登录后绑定邮箱',401);
   await this.profiles.authorize(s);
-  const {tenantId,applicationKey}=s,target=where(tenantId,applicationKey);
+  if(!application(s.applicationKey).consumers)return disabled;
+  return this.#sender(s.tenantId,s.applicationKey);
+ }
+ async publicStatus(tenantId,applicationKey,db=this.db,lock=false){
+  parse(key,tenantId);parse(key,applicationKey);
+  await this.apps.available(tenantId,applicationKey,db,lock);
+  if(!application(applicationKey).consumers)return false;
+  const row=await db.tenantEmailSetting.findUnique({where:where(tenantId,applicationKey),select:{config:true,secretsCipher:true}});
+  const config=configOf(row);
+  return !!(config.enabled&&config.host&&config.user&&config.from&&row?.secretsCipher);
+ }
+ async publicTransportFor(tenantId,applicationKey){
+  if(!await this.publicStatus(tenantId,applicationKey))return disabled;
+  return this.#sender(tenantId,applicationKey);
+ }
+ async #sender(tenantId,applicationKey){
+  const target=where(tenantId,applicationKey);
   const row=await this.db.tenantEmailSetting.findUnique({where:target}),config=configOf(row);
   if(!config.enabled||!row?.secretsCipher)return disabled;
   const {host,port,user,from}=config;
@@ -138,6 +158,7 @@ export class TenantEmail {
   if(!sender?.configured)return disabled;
   return{configured:true,send:async message=>{
    // A delivery can wait for a quota reservation. Do not use a retired relay.
+   await this.apps.available(tenantId,applicationKey);
    const current=await this.db.tenantEmailSetting.findUnique({where:target,select:{version:true}});
    if(current?.version!==row.version)fail('EMAIL_CONFIG_CONFLICT','邮件设置已变化，请重新获取验证码',409);
    return sender.send(message);

@@ -102,7 +102,9 @@ export class TenantApplications {
   parse(target,tenantId);this.assertLicensed(key);
   if(lock){await db.$queryRaw`SELECT id FROM Tenant WHERE id=${tenantId} FOR UPDATE`;await db.$queryRaw`SELECT tenantId FROM TenantApplication WHERE tenantId=${tenantId} AND applicationKey=${key} FOR UPDATE`}
   const tenant=await db.tenant.findUnique({where:{id:tenantId}});
-  if(!tenant)fail('TENANT_MISSING','租户不存在',404);
+  // A case-insensitive host lookup must not create a second, differently
+  // spelled namespace in an application's case-sensitive tables.
+  if(!tenant||tenant.id!==undefined&&tenant.id!==tenantId)fail('TENANT_MISSING','租户不存在',404);
   if(!tenant.enabled)fail('TENANT_DISABLED','租户已停用',403);
   if(tenant.expiresAt&&tenant.expiresAt.getTime()<=Date.now()){
    if(!session?.delegated)fail('TENANT_EXPIRED','租户已到期',403);
